@@ -1,7 +1,7 @@
 # For AI assistants
 
 This project finds wrong automation on Fantasy Grounds PF2e sheets and builds an extension that corrects it. Read `README.md` for the
-steps and `FIXES.md` for the format. The user decides; you find, explain and prepare.
+steps, `docs/DETAILS.md` for limits and `FIXES.md` for the format. The user decides; you find, explain and prepare.
 
 ## Going through a character
 
