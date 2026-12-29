@@ -14,12 +14,13 @@ something is wrong. A fix only touches values that are exactly the known wrong o
 | `save` | Adds a missing save: `fortitude`, `reflex` or `will` |
 | `half` | Turns on "half on success" for casts with this save |
 | `fields` | Other values of effects: `[{"field": "durunit", "type": "string", "old": "", "new": "minute"}]`. Optional: `"unit"` (only effects with this duration unit), `"result": true` (only effects tied to a check result) |
+| `duration` | Duration of effects, number and unit together: `{"old": [10, "minute"], "new": [1, "hour"]}`. Units: `minute`, `hour`, `day`, empty for rounds |
 | `heal` | A healing spell that rolls damage: `{"old": LINE, "new": LINE, "add": LINE}` |
 | `actions` | Actions for an item that has none, for example `[{"type": "effect", "order": 1, "label": "VISION: darkvision", "durmod": 10, "durunit": "minute", "targeting": "self"}]` |
 | `names` | More names it goes by, such as the scroll |
 | `records` | `true`: also items, feats and activities, not only spells |
 | `rank` | Only actions of this spell rank (scrolls and wands) |
-| `minrank`, `minlevel` | Only entries listed at this rank or higher; only from this character level on |
+| `minrank`, `maxrank`, `minlevel` | Only entries listed at this rank or higher, or up to this rank; only from this character level on |
 | `exact` | `true`: only the full names in `names`, brackets included |
 
 `LINE` always has all seven values:

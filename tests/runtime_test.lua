@@ -282,6 +282,20 @@ check(nHalf == 1 and rowOf(nodeC, "Howling Blizzard").state == "fixed", "Howling
 check(DB.getValue(walk(INV .. "4.spells.id-1"), "actions.id-1.durmod") == 1 and DB.getValue(walk(INV .. "2.spells.id-1"), "actions.id-1.durmod") == 10, "Invisibility: 1 minute at rank 4, still 10 at rank 2");
 undoFixes(nodeC, { ["Howling Blizzard"] = true, Invisibility = true });
 check(dump(nodeC) == sPre, "both undone exactly");
+
+-- Durations with their unit, and an upper rank limit
+local function eff(n, u) return { { type = "effect", label = "Illusory Object", durmod = n, durunit = u } } end
+for _, t in ipairs({ { 1, 10, "minute" }, { 2, 10, "minute" }, { 3, 60, "minute" }, { 5, 10, "minute" } }) do spell(INV .. t[1] .. ".spells.id-2", "Illusory Object", eff(t[2], t[3])) end
+spell(INV .. "5.spells.id-3", "See the Unseen", { { type = "effect", label = "See the Unseen", durmod = 10, durunit = "minute" } });
+sPre = dump(nodeC);
+local rIO = rowOf(nodeC, "Illusory Object");
+check(rIO.wrong == 1 and #rIO.entries == 2, "Illusory Object: rank 2 to fix, 60 minutes left alone, ranks 1 and 5 not listed");
+applyFixes(nodeC, { ["Illusory Object"] = true, ["See the Unseen"] = true });
+local function dur(s) return DB.getValue(walk(s), "actions.id-1.durmod") .. " " .. DB.getValue(walk(s), "actions.id-1.durunit"); end
+check(dur(INV .. "2.spells.id-2") == "1 hour" and dur(INV .. "3.spells.id-2") == "60 minute" and dur(INV .. "5.spells.id-2") == "10 minute", "Illusory Object: 1 hour at rank 2, nothing else changed");
+check(dur(INV .. "5.spells.id-3") == "8 hour" and rowOf(nodeC, "See the Unseen").state == "fixed", "See the Unseen: 8 hours at rank 5");
+undoFixes(nodeC, { ["Illusory Object"] = true, ["See the Unseen"] = true });
+check(dump(nodeC) == sPre, "durations undone exactly");
 nodeC.parent.kids.c = nil;
 
 -- GM

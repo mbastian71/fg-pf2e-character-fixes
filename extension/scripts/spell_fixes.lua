@@ -273,6 +273,11 @@ local function fieldValue(r, nodeAction)
 	return DB.getValue(nodeAction, r[1], (r[2] == "number") and 0 or "");
 end
 
+-- Does the effect last exactly this long? t = { number, unit }
+local function sameDuration(t, nodeAction)
+	return DB.getValue(nodeAction, "durmod", 0) == t[1] and DB.getValue(nodeAction, "durunit", "") == t[2];
+end
+
 -- State of one entry for a fix:
 --   "wrong"   has a known wrong value (can be fixed)
 --   "fixed"   fixed by this extension (can be undone)
@@ -309,6 +314,11 @@ function entryState(rFix, nodeSpell)
 				elseif v == r[4] then
 					bRight = true;
 				end
+			end
+			if rFix.duration and sameDuration(rFix.duration.old, nodeAction) then
+				bWrong = true;
+			elseif rFix.duration and sameDuration(rFix.duration.new, nodeAction) then
+				bRight = true;
 			end
 			for _, r in ipairs(rFix.labels or {}) do
 				if string.find(sLabel, r[1], 1, true) then
@@ -415,6 +425,10 @@ local function applyToEntry(rFix, nodeSpell)
 				end
 			end
 			local sLabel = DB.getValue(nodeAction, "label", "");
+			if rFix.duration and sameDuration(rFix.duration.old, nodeAction) then
+				DB.setValue(nodeAction, "durmod", "number", rFix.duration.new[1]);
+				DB.setValue(nodeAction, "durunit", "string", rFix.duration.new[2]);
+			end
 			local sNew = sLabel;
 			for _, r in ipairs(rFix.labels or {}) do
 				sNew = replacePlain(sNew, r[1], r[2]);
@@ -748,6 +762,9 @@ function getRows(nodeChar)
 		if rFix.minrank and (nRank or 0) < rFix.minrank then
 			return false;
 		end
+		if rFix.maxrank and (nRank or 0) > rFix.maxrank then
+			return false;
+		end
 		if rFix.exact then
 			local sName = string.lower(trim(DB.getValue(node, "name", "")));
 			for _, s in ipairs(rFix.names) do
@@ -763,7 +780,7 @@ function getRows(nodeChar)
 		for _, rFix in ipairs(tFixes[cleanName(DB.getValue(node, "name", ""))] or {}) do
 			-- An item, feat or activity without actions has nothing to correct, unless the fix brings them.
 			if not concerns(rFix, node, nRank) then
-				-- another strength of the item, or the character's level or the spell's rank is too low
+				-- another strength of the item, or the character's level or the spell's rank doesn't fit
 			elseif not bRecord or (rFix.records and ((rFix.actions and bItem) or (not rFix.actions and #DB.getChildList(node, "actions") > 0))) then
 				local sState = entryState(rFix, node);
 				if not (bRecord and rFix.rank and sState == "custom") then
@@ -835,6 +852,9 @@ function changeTexts(rFix)
 			table.insert(a, (r[1] == "durmod" and "duration: " or "duration unit: ") .. (r[3] == "" and "round" or r[3]) .. "  ->  " .. r[4]
 				.. (r.unit and (" " .. r.unit .. "s") or ""));
 		end
+	end
+	if rFix.duration then
+		table.insert(a, string.format("duration: %d %s  ->  %d %s", rFix.duration.old[1], rFix.duration.old[2], rFix.duration.new[1], rFix.duration.new[2]));
 	end
 	for _, tAction in ipairs(rFix.actions or {}) do
 		table.insert(a, "adds the effect " .. tAction.label);

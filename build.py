@@ -22,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 LINE = {'dice': str, 'dicestat': str, 'dicemod': (int, float), 'bonus': (int, float), 'stat': str, 'statmult': (int, float), 'type': str}
 SIMPLE = {'name', 'note', 'lines', 'labels', 'save', 'half'}
-ENTRY = SIMPLE | {'names', 'records', 'rank', 'minrank', 'minlevel', 'exact', 'fields', 'heal', 'actions'}
+ENTRY = SIMPLE | {'names', 'records', 'rank', 'minrank', 'maxrank', 'minlevel', 'duration', 'exact', 'fields', 'heal', 'actions'}
 CHAR = {'name', 'note', 'kind', 'list', 'source', 'automation', 'effects', 'add', 'speed', 'skills', 'equipped', 'optional', 'bloodline'}
 SAVES = ('fortitude', 'reflex', 'will')
 
@@ -56,7 +56,7 @@ def check(f):
         if f.get('list') not in ('inventorylist', 'specialabilitylist') or not f.get('source') or len(f.get('automation') or []) != 2:
             return 'needs list (inventorylist or specialabilitylist), source and automation [old, new]'
         return None if f.get('effects') or f.get('add') else 'needs effects or add'
-    if not set(f) & {'lines', 'labels', 'save', 'half', 'fields', 'heal', 'actions'}:
+    if not set(f) & {'lines', 'labels', 'save', 'half', 'fields', 'duration', 'heal', 'actions'}:
         return 'changes nothing'
     if f.get('exact') and not f.get('names'):
         return 'exact needs names'
@@ -78,6 +78,9 @@ def check(f):
             return f"dice must look like 2d6 or 1d10+2d6, not {x['dice']!r}"
     if any(len(x) != 2 or x[0] == x[1] or not x[0] for x in f.get('labels', [])):
         return 'a label change is [old, new]'
+    d = f.get('duration')
+    if d is not None and (set(d) != {'old', 'new'} or any(len(x) != 2 or not isinstance(x[0], int) or x[1] not in ('', 'minute', 'hour', 'day') for x in d.values())):
+        return 'duration needs old and new, each as [number, "minute"] (or "hour", "day", "" for rounds)'
     if any(not {'field', 'type', 'old', 'new'} <= set(x) for x in f.get('fields', [])):
         return 'a field needs field, type, old and new'
     return None

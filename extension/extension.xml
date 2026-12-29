@@ -3,7 +3,7 @@
 <root version="3.0" release="21.0">
 	<properties>
 		<name>PF2e: Character Fixes</name>
-		<version>0.3.0</version>
+		<version>0.3.1</version>
 		<author>mbastian71</author>
 		<description>Finds spells, items, feats and effects on your character sheet that are known to be wrong, shows old and new values, and corrects the ones you tick. Entries you changed yourself are left alone; every fix can be undone. Off by default; each player decides for their own character. /fix opens the window; /fix off stops it.</description>
 		<ruleset>
@@ -11,7 +11,7 @@
 		</ruleset>
 	</properties>
 
-	<announcement text="PF2e: Character Fixes v0.3.0 - off by default; /fix on (or /fix) switches it on for your character, /fix help" font="emotefont" />
+	<announcement text="PF2e: Character Fixes v0.3.1 - off by default; /fix on (or /fix) switches it on for your character, /fix help" font="emotefont" />
 
 	<base>
 		<includefile source="spell_fixes.xml" />
