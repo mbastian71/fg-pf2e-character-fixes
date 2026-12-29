@@ -100,6 +100,8 @@ else
 		end
 	end };
 end
+-- As in the ruleset: the GM sees every item, a player not what the GM left unidentified.
+LibraryData = { getIDState = function(_, n) return Session.IsHost or DB.getValue(n, "isidentified", 1) == 1 end };
 Session = { IsHost = true }; User = { getCurrentIdentity = function() return sIdentity end };
 aChat, tSlash = {}, {}; ChatManager = { SystemMessage = function(s) aChat[#aChat + 1] = s end }; Comm = { registerSlashHandler = function(s, f) tSlash[s] = f end };
 -- Windows

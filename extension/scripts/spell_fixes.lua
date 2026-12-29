@@ -400,6 +400,8 @@ local function applyToEntry(rFix, nodeSpell)
 		if DB.getChild(nodeSpell, "actions") then
 			DB.copyNode(DB.getChild(nodeSpell, "actions"), DB.createChild(nodeSpell, "sf_undo"));
 		end
+		-- The mark comes first: should a script error stop the correction halfway, Undo is still offered.
+		DB.setValue(nodeSpell, "sf_sig", "string", "edited|");
 	end
 	-- Collect first, then write: no list changes while it is walked.
 	local aEdits, aHeals = {}, {};
@@ -507,18 +509,30 @@ local function charKey(rFix)
 	return "sf_char." .. string.gsub(string.lower(rFix.name), "[^%a]", "");
 end
 
--- bAny: also when no longer equipped (for Undo). sAutomation: only one with this automation text.
-local function findSource(rFix, nodeChar, bAny, sAutomation)
+-- A player must not learn from the list what an item is that the GM left unidentified. Always true for the GM.
+function isIdentified(node)
+	return not LibraryData or LibraryData.getIDState("item", node);
+end
+
+-- bAny: also when no longer equipped (for Undo). sAutomation: only those with this automation text.
+local function findSources(rFix, nodeChar, bAny, sAutomation)
+	local a = {};
 	for _, node in pairs(DB.getChildList(nodeChar, rFix.list)) do
 		local sName = string.lower(trim(DB.getValue(node, "name", "")));
 		for _, s in ipairs(rFix.source) do
 			if sName == s and (bAny or not rFix.equipped or DB.getValue(node, "carried", 0) == 2)
+				and (bAny or rFix.list ~= "inventorylist" or isIdentified(node))
 				and (not sAutomation or DB.getValue(node, "automation", "") == sAutomation) then
-				return node;
+				table.insert(a, node);
+				break;
 			end
 		end
 	end
-	return nil;
+	return a;
+end
+
+local function findSource(rFix, nodeChar, bAny)
+	return findSources(rFix, nodeChar, bAny)[1];
 end
 
 local function findEffect(nodeChar, sLabel)
@@ -571,7 +585,17 @@ local function charState(rFix, nodeChar)
 	end
 	local sAutomation = DB.getValue(nodeSource, "automation", "");
 	if sAutomation == rFix.automation[2] then
-		return "right", nodeSource;
+		-- The text can come from a corrected module. Right only if its effects are there and the bonus entered by hand is gone.
+		local bByHand = #(rFix.skills or {}) > 0;
+		for _, r in ipairs(rFix.skills or {}) do
+			local nodeSkill = findSkill(nodeChar, r[1]);
+			bByHand = bByHand and nodeSkill ~= nil and DB.getValue(nodeSkill, "misc", 0) == r[2];
+		end
+		local bNoEffect = rFix.add and not findEffect(nodeChar, rFix.add);
+		for _, r in ipairs(rFix.effects or {}) do
+			bNoEffect = bNoEffect or (r[2] and not findEffect(nodeChar, r[2]));
+		end
+		return (bByHand or bNoEffect) and "wrong" or "right", nodeSource;
 	end
 	if sAutomation ~= rFix.automation[1] or (rFix.speed and DB.getValue(nodeChar, "speed.misc", 0) ~= 0) then
 		return "custom", nodeSource;
@@ -612,6 +636,9 @@ local function applyChar(rFix, nodeChar)
 		local nodeEffect = findEffect(nodeChar, r[1]);
 		local bHasNew = r[2] and findEffect(nodeChar, r[2]) ~= nil;
 		if nodeEffect then
+			if DB.getValue(nodeEffect, "isactive", 1) ~= 1 then
+				DB.setValue(nodeChar, sKey .. ".active" .. i, "number", DB.getValue(nodeEffect, "isactive", 1));
+			end
 			-- 1 = changed or removed here; 3 = the right one was there as well, so only the wrong one was removed.
 			DB.setValue(nodeChar, sKey .. ".effect" .. i, "number", (bHasNew and not bFixed) and 3 or 1);
 			if r[2] and not bHasNew then
@@ -634,10 +661,13 @@ local function applyChar(rFix, nodeChar)
 			DB.setValue(nodeChar, sKey .. ".kept", "number", 1); -- the player's own: Undo leaves it
 		end
 	end
-	for _, r in ipairs(rFix.skills or {}) do
+	for i, r in ipairs(rFix.skills or {}) do
 		local nodeSkill = findSkill(nodeChar, r[1]);
 		if nodeSkill and DB.getValue(nodeSkill, "misc", 0) == r[2] then
+			DB.setValue(nodeChar, sKey .. ".skill" .. i, "number", 1);
 			setSkillMisc(nodeSkill, 0);
+		elseif not bFixed then
+			DB.setValue(nodeChar, sKey .. ".skill" .. i, "number", 2); -- it had no bonus by hand: Undo leaves it
 		end
 	end
 	return true;
@@ -648,14 +678,21 @@ local function undoChar(rFix, nodeChar)
 	local sKey = charKey(rFix);
 	local nodeSource = findSource(rFix, nodeChar, true);
 	-- More than one if the item was added again.
-	local nodeDone = findSource(rFix, nodeChar, true, rFix.automation[2]);
-	while nodeDone do
+	for _, nodeDone in ipairs(findSources(rFix, nodeChar, true, rFix.automation[2])) do
 		if DB.getChild(nodeChar, sKey .. ".automation") then
 			DB.setValue(nodeDone, "automation", "string", DB.getValue(nodeChar, sKey .. ".automation", ""));
 		else
 			DB.deleteChild(nodeDone, "automation");
 		end
-		nodeDone = findSource(rFix, nodeChar, true, rFix.automation[2]);
+	end
+	-- An effect that was switched off comes back switched off.
+	local function addBack(i, sLabel)
+		addEffect(nodeChar, nodeSource, sLabel);
+		local nActive = DB.getValue(nodeChar, sKey .. ".active" .. i, 1);
+		local nodeEffect = nActive ~= 1 and findEffect(nodeChar, sLabel);
+		if nodeEffect then
+			DB.setValue(nodeEffect, "isactive", "number", nActive);
+		end
 	end
 	for i, r in ipairs(rFix.effects or {}) do
 		if DB.getValue(nodeChar, sKey .. ".effect" .. i, 0) == 1 then
@@ -663,7 +700,7 @@ local function undoChar(rFix, nodeChar)
 			if nodeEffect then
 				DB.setValue(nodeEffect, "label", "string", r[1]);
 			elseif not r[2] and nodeSource then
-				addEffect(nodeChar, nodeSource, r[1]);
+				addBack(i, r[1]);
 			end
 		elseif DB.getValue(nodeChar, sKey .. ".effect" .. i, 0) == 2 then
 			local nodeEffect = findEffect(nodeChar, r[2]);
@@ -671,7 +708,7 @@ local function undoChar(rFix, nodeChar)
 				DB.deleteNode(nodeEffect);
 			end
 		elseif DB.getValue(nodeChar, sKey .. ".effect" .. i, 0) == 3 and nodeSource and not findEffect(nodeChar, r[1]) then
-			addEffect(nodeChar, nodeSource, r[1]);
+			addBack(i, r[1]);
 		end
 	end
 	local nodeAdded = rFix.add and DB.getValue(nodeChar, sKey .. ".kept", 0) ~= 1 and findEffect(nodeChar, rFix.add);
@@ -682,9 +719,9 @@ local function undoChar(rFix, nodeChar)
 	if rFix.skills and not nodeSource then
 		sRemark = rFix.name .. " is no longer on the sheet, so its skill bonus wasn't put back.";
 	end
-	for _, r in ipairs(nodeSource and rFix.skills or {}) do
+	for i, r in ipairs(nodeSource and rFix.skills or {}) do
 		local nodeSkill = findSkill(nodeChar, r[1]);
-		if nodeSkill and DB.getValue(nodeSkill, "misc", 0) == 0 then
+		if nodeSkill and DB.getValue(nodeSkill, "misc", 0) == 0 and DB.getValue(nodeChar, sKey .. ".skill" .. i, 1) == 1 then
 			setSkillMisc(nodeSkill, r[2]);
 		end
 	end
@@ -718,7 +755,9 @@ end
 -- Items, feats, and the copies FG makes of them on the Actions tab.
 local function forEachRecord(nodeChar, fn)
 	for _, node in pairs(DB.getChildList(nodeChar, "inventorylist")) do
-		fn(node, "Inventory", true);
+		if isIdentified(node) then
+			fn(node, "Inventory", true);
+		end
 	end
 	for _, node in pairs(DB.getChildList(nodeChar, "featlist")) do
 		fn(node, "Feats");
@@ -878,6 +917,12 @@ function knownNodes(nodeChar)
 		end
 	end
 	return t;
+end
+
+-- Does the module record this entry was copied from hold other values than the fix (the GM's own correction, or a
+-- newer module)? Then the player should choose.
+function moduleHasOther(rFix, nodeRecord)
+	return rFix.kind ~= "char" and entryState(rFix, nodeRecord) == "custom";
 end
 
 STATE_TEXT = { wrong = "To fix", fixed = "Fixed", right = "Already right", custom = "Customised", empty = "No actions" };
@@ -1053,7 +1098,8 @@ function undoFixes(nodeChar, tNames, bForce)
 					table.insert(aChar, e.fix);
 				elseif DB.getValue(e.node, "sf_sig", "") ~= "" then
 					table.insert(aNodes, e.node);
-					bEdited = bEdited or isEditedSince(e.node);
+					-- With an update from the module before it, Undo also puts back text and effects.
+					bEdited = bEdited or isEditedSince(e.node) or (SheetRefresh ~= nil and SheetRefresh.isEditedSince(e.node));
 				end
 			end
 			if bEdited then

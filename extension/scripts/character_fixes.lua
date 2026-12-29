@@ -6,21 +6,34 @@ local _rReport = nil;
 
 local COLORS = { wrong = "FFA00000", missing = "FFA00000", differs = "FF9C5700", otherbook = "FF1F3F7F", fixed = "FF206020", updated = "FF206020" };
 
+local OTHER_TEXT = {
+	[true] = "\nThe loaded module has other values than this fix, perhaps your GM's own correction. Tick this line for the fix, or the \"Differs\" or \"Outdated\" line of the same name for the module's values, not both.",
+	[false] = "\nThe loaded module has other values than this fix, perhaps your GM's own correction. To take those instead: Undo, then tick the \"Differs\" or \"Outdated\" line of the same name.",
+};
+
 local function plural(n, s)
 	return n .. " " .. s .. (n == 1 and "" or "s");
 end
 
 -- { key, name, copies, state, color, change, detail(), cantick, ticked, intickall }
-local function knownRow(row)
+-- tModule: { [path of an entry] = its line and record from SheetRefresh }
+local function knownRow(row, tModule)
 	local aText = {};
+	-- The library holds other values than the fix: the GM's own correction, or a newer module. The player chooses.
+	local bOther = false;
+	for _, e in ipairs(row.entries) do
+		local r = e.node and tModule[DB.getPath(e.node)];
+		bOther = bOther or (r ~= nil and r.record ~= nil and (e.state == "wrong" or e.state == "fixed") and SpellFixes.moduleHasOther(e.fix, r.record.node));
+	end
 	for _, rFix in ipairs(row.fixes) do
 		for _, s in ipairs(SpellFixes.changeTexts(rFix)) do
 			table.insert(aText, s);
 		end
 	end
 	return { key = "known|" .. row.name, name = row.name, copies = row.shown, state = SpellFixes.STATE_TEXT[row.state], color = COLORS[row.state],
-		change = (aText[1] or "") .. (#aText > 1 and ("  (+" .. (#aText - 1) .. " more)") or ""), detail = function() return SpellFixes.rowDetail(row) end,
-		cantick = row.wrong > 0 or row.fixed > 0, ticked = row.wrong > 0 and not row.optional, intickall = true };
+		change = (aText[1] or "") .. (#aText > 1 and ("  (+" .. (#aText - 1) .. " more)") or ""), detail = function() return SpellFixes.rowDetail(row) .. (bOther and OTHER_TEXT[row.wrong > 0] or "") end,
+		cantick = row.wrong > 0 or row.fixed > 0, ticked = row.wrong > 0 and not row.optional and not bOther,
+		intickall = (row.wrong == 0 or not (row.optional or bOther)) };
 end
 
 local function refreshRow(row)
@@ -36,10 +49,23 @@ end
 -- bAll: also what needs no action. bReuse: don't search the modules again.
 function getRows(nodeChar, bAll, bReuse)
 	local aRows = {};
-	for _, row in ipairs(SpellFixes.getRows(nodeChar)) do
-		table.insert(aRows, knownRow(row));
-	end
 	_rReport = SheetRefresh.check(nodeChar, bReuse);
+	local tModule = {};
+	for _, row in ipairs(_rReport.rows) do
+		for _, e in ipairs(row.entries) do
+			tModule[DB.getPath(e.node)] = { record = e.record, canupdate = row.canupdate };
+		end
+	end
+	for _, row in ipairs(SpellFixes.getRows(nodeChar)) do
+		-- "No actions" is left out if the update from the module, listed below, brings them.
+		local bUpdate = row.state == "empty";
+		for _, e in ipairs(row.entries) do
+			bUpdate = bUpdate and e.node ~= nil and (tModule[DB.getPath(e.node)] or {}).canupdate == true;
+		end
+		if not bUpdate then
+			table.insert(aRows, knownRow(row, tModule));
+		end
+	end
 	for _, row in ipairs(_rReport.rows) do
 		-- "fixed" has a line as a known error already.
 		if row.state ~= "fixed" and (bAll or row.important or row.canundo) then
@@ -57,7 +83,8 @@ function uncheckedText()
 	if not _rReport then
 		return "";
 	end
-	return SheetRefresh.summary(_rReport) .. "\n" .. SheetRefresh.uncheckedText(_rReport);
+	return SheetRefresh.summary(_rReport) .. "\n" .. SheetRefresh.uncheckedText(_rReport)
+		.. (Session.IsHost and "" or "\nPlayers may not see GM-only modules such as GM Core. The GM can check this character with /fix and its name.");
 end
 
 local function knownNames(tKeys)

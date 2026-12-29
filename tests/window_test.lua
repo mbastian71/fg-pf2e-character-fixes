@@ -16,7 +16,7 @@ local WAVE = { type = s("cast"), savetype = s("fortitude") };
 
 loadModules({ Core = {
 	["reference.spells"] = list(rec("Bolt", { actions = list(eff("Shocked")), effects = f("<p>New</p>") }), rec("Ray", { actions = list(dmg("d8", 1, "cold")) }),
-		rec("Gravity Wave", { actions = list(WAVE, dmg("d4", 6, "bludgeoning")) }), rec("Words", { effects = f("<p>New words</p>") }), rec("Own", {})),
+		rec("Gravity Wave", { actions = list(WAVE, dmg("d4", 6, "bludgeoning")) }), rec("Words", { effects = f("<p>New words</p>") }), rec("Own", {}), rec("Zip", { actions = list(eff("Fast")), effects = f("<p>Z</p>") })),
 	["reference.feats"] = list(rec("Stance", { automation = s("[EFFECT char AC: 1 circumstance]"), actions = list(eff("Stance")) }), rec("Tough", { automation = s("[HP 1]") }), rec("Boots of Bounding", {})),
 	["reference.magicitems"] = list(rec("Bands", { level = n(9), bulk = s("L"), description = f("<p>B</p>"), automation = s("[EFFECT equip SAVE: 2 item][EFFECT equip AC: 2 item]") }),
 		rec("Ring", { level = n(3), automation = s("[EFFECT equip SKILL: 1 item, stealth]") })),
@@ -25,7 +25,7 @@ local A = "charsheet.id-00001";
 local function reset(t) t = t or {};
 	loadSheets({ ["id-00001"] = { name = s("Alice"), level = n(17), sf_enabled = t.enabled or n(1),
 		spellset = list({ label = s("Wizard"), levels = {
-			level1 = { spells = list(rec("Bolt", { effects = f("<p>Old</p>"), prepared = n(2) }), rec("Ray", { actions = list(dmg("d6", 1, "cold")) }), rec("Words", { effects = f("<p>Old words</p>") }), rec("Own", { effects = f("<p>x</p>") })) },
+			level1 = { spells = list(rec("Bolt", { effects = f("<p>Old</p>"), prepared = n(2) }), rec("Ray", { actions = list(dmg("d6", 1, "cold")) }), rec("Words", { effects = f("<p>Old words</p>") }), rec("Own", { effects = f("<p>x</p>") }), rec("Zip", { effects = f("<p>Z</p>") })) },
 			level4 = { spells = list(rec("(S) Gravity Wave", {})) } },
 			hc_levels = { level1 = { spells = list(rec("Bolt", { effects = f("<p>Old</p>"), prepared = n(2) })) } } }),
 		featlist = list(rec("Stance", { automation = s("[EFFECT char AC: 2 circumstance]"), automation_applied = s("="), actions = list(eff("Old stance")) }), rec("Tough")),
@@ -46,13 +46,15 @@ local W1 = "spellset.id-00001.levels.level1.spells.";
 
 reset(); local s0 = state(); local nBefore = writes(); open();
 ok(wOpen and writes() == nBefore, "opening the window writes nothing: " .. wOpen.status.getValue());
-ok(row("Bolt").state.getValue() == "Outdated" and row("Bolt").isTicked() and row("Bolt").copies.getValue() == "1", "missing actions: Outdated, ticked, hidden copy not counted");
+ok(row("Zip").state.getValue() == "Outdated" and row("Zip").isTicked(), "only the actions are missing: Outdated, ticked");
+ok(row("Bolt").state.getValue() == "Outdated" and row("Bolt").copies.getValue() == "1", "hidden copy not counted");
+ok(not row("Bolt").isTicked() and row("Bolt").canTick() and string.find(row("Bolt").getData().detail(), "Notes you wrote", 1, true), "its text would be replaced too: not ticked, and it says why");
 ok(row("Ray").state.getValue() == "Differs" and row("Ray").canTick() and not row("Ray").isTicked(), "Differs: can be ticked, isn't");
 ok(row("Bands").canTick() and not row("Bands").isTicked() and string.find(row("Bands").getData().detail(), "counts twice", 1, true), "new permanent effect: not ticked, with a warning");
 ok(row("Tough").state.getValue() == "Outdated" and not row("Tough").canTick() and string.find(row("Tough").getData().detail(), "add it again", 1, true), "other automation is only reported");
 ok(not row("Words") and not row("Own"), "text only: not in the short list");
-press("all"); ok(row("Bolt").isTicked() == false, "everything safe was ticked: Tick all unticks"); press("all");
-ok(row("Bolt").isTicked() and not row("Ray").isTicked() and not row("Bands").isTicked(), "Tick all leaves out what should be compared first");
+press("all"); ok(row("Zip").isTicked() == false, "everything safe was ticked: Tick all unticks"); press("all");
+ok(row("Zip").isTicked() and not row("Bolt").isTicked() and not row("Ray").isTicked() and not row("Bands").isTicked(), "Tick all leaves out what should be compared first");
 press("more"); ok(row("Words") and row("Words").canTick() and not row("Words").isTicked(), "Show all: text only"); press("more"); ok(not row("Words"), "... and back");
 press("unchecked"); ok(string.find(wOpen.detail.getValue(), "entries:", 1, true), "Not checked");
 

@@ -14,7 +14,7 @@
 	<string name="sf_button_undo">Undo</string>
 	<string name="sf_button_undo_tooltip">Puts back the original values of the ticked lines marked "Fixed" or "Updated"</string>
 	<string name="sf_button_all">Tick all / none</string>
-	<string name="sf_button_all_tooltip">Ticks what can be fixed or undone, except lines to compare first (Differs, new permanent effects); again: none</string>
+	<string name="sf_button_all_tooltip">Ticks what can be fixed or undone, except lines to look at first (Differs, new permanent effects, other rules text, optional fixes); again: none</string>
 	<string name="sf_button_more">Show all / less</string>
 	<string name="sf_button_more_tooltip">Also entries that differ from the module but need no action: your own values, different rules text only, ordinary gear from older books</string>
 	<string name="sf_button_unchecked">Not checked</string>

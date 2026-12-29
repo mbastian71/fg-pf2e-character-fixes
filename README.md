@@ -21,6 +21,12 @@ are on the sheet. The library modules are never changed.
 **Early version:** updating outdated entries has only been tested outside Fantasy Grounds so far. The fixes were used for one character. The checker has run on a party of five, but not every kind of fix has been tried
 in a live game yet. Try it on a copy of the character first.
 
+## Just install it
+
+The known errors and the updating of outdated entries need no setup. Download `character-fixes.ext` from
+[Releases](https://github.com/mbastian71/fg-pf2e-character-fixes/releases) and continue with **In Fantasy Grounds**. The setup below is
+only for checking your own group's sheets for further errors.
+
 ## Setup (once)
 
 Needs Python 3.11 or newer and git. Lua is optional, for the dry run.
@@ -73,7 +79,7 @@ Open the modules of the books your group uses first (*Library › Modules*); onl
 | State | Means | Ticked |
 |---|---|---|
 | **To fix** | A known error | yes |
-| **Outdated** | The module has actions or automation that the copy lacks | only if it lacks nothing but actions |
+| **Outdated** | The module has actions or automation that the copy lacks | only if it lacks nothing but actions; if the rules text differs too, no, because notes you wrote into it would be replaced |
 | **Differs** | Both have some, but not the same: a module update, or somebody's own correction. Compare first | no |
 | **Other book** | Another loaded book has an entry of this name, the one it names isn't loaded. Only reported | |
 
@@ -81,12 +87,16 @@ Open the modules of the books your group uses first (*Library › Modules*); onl
 - **If the module's version has a known error, it is corrected in the same step.** One Undo takes back both.
 - If you entered a bonus by hand and the update brings it as an effect, remove yours, or it counts twice. The window says so.
 - Other automation (Diehard's dying value, granted feats, choices) can't be taken back reliably, so it is only reported: remove the entry and add it again.
+- **If your GM changed the library** (for example with the [Patch Builder](https://github.com/mbastian71/fg-pf2e-patch-builder)), `/fix` brings those
+  values to the sheet. If they differ from a known fix for the same spell, neither line is ticked and you choose.
 - *Show all* also lists your own values and differing rules text; *Not checked* what couldn't be compared, and why.
 
 ## Limits
 
 - Fantasy Grounds doesn't record who changed an entry. Entries are found by name, so renamed ones are not compared.
-
+- Players may not see modules that are only for the GM, such as GM Core. The GM can run `/fix Alice` for those entries.
+- Items the GM left unidentified are not listed for the player.
+- Some fixes depend on the rank (Invisibility from rank 4 on). With Heightened Cast they correct the copy of that day; after a rest, a new copy needs `/fix` again.
 - Foundry is community data, and it can be wrong too. Look at the automatic fixes once.
 - Spells that roll differently per number of actions or per result are only reported, never fixed automatically.
 - Not compared automatically: persistent and splash damage, durations and targets of effects, and whether a character was built

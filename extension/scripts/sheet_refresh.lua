@@ -5,7 +5,7 @@
 -- that copy. This script contains no module content; it can only compare with what is loaded.
 --
 -- FG doesn't record who changed a copy, so a difference is either a module update or somebody's own edit.
--- Only entries that lack their actions are ticked for the player.
+-- Only entries that lack nothing but their actions are ticked for the player.
 --
 -- An update writes into the existing entry (name, notes, count, prepared spells stay): actions, rules text, and
 -- automation if it only consists of permanent effects. Other automation (feats, choices, proficiencies...) can't be
@@ -211,7 +211,9 @@ local function forEachEntry(nodeChar, fn)
 		fn(node, "trait", "Ancestry");
 	end
 	for _, node in pairs(DB.getChildList(nodeChar, "inventorylist")) do
-		fn(node, "item", "Inventory");
+		if not LibraryData or LibraryData.getIDState("item", node) then -- not what the GM left unidentified
+			fn(node, "item", "Inventory");
+		end
 	end
 	for _, nodeSet in pairs(DB.getChildList(nodeChar, "activityset")) do
 		for _, nodeSection in pairs(DB.getChildList(nodeSet, "sections")) do
@@ -421,11 +423,36 @@ local function plan(rEntry, rResult)
 		for _, sField in ipairs(rResult.texts) do
 			if not (KEEP[rEntry.type] and KEEP[rEntry.type][sField]) then
 				table.insert(rPlan.texts, sField);
+				-- The player may have written notes into it, or it is just the older text: nobody can tell.
+				rPlan.safe = false;
 			end
 		end
 	end
 	rPlan.any = rPlan.actions or rPlan.automation or #rPlan.texts > 0;
 	return rPlan;
+end
+
+-- Labels of effects in a module's automation that the character already has without a link to the entry: made by hand.
+local function unlinked(nodeChar, rResult)
+	local a = {};
+	local tNew = {};
+	for _, d in ipairs(rResult.diffs) do
+		if d.what == "Automation" then
+			for sLabel in string.gmatch(d.module, "%[%s*[Ee][Ff][Ff][Ee][Cc][Tt]%s+%w+%s+([^%[%]]*)%]") do
+				tNew[trim(sLabel)] = true;
+			end
+		end
+	end
+	for _, nodeEffect in pairs(DB.getChildList(nodeChar, "effects")) do
+		local sLabel = trim(DB.getValue(nodeEffect, "label", ""));
+		local _, sRecord = DB.getValue(nodeEffect, "effectsourcelink", "", "");
+		local sShort = string.match(sRecord or "", "^%.%.%.%.(.+)$");
+		local bLinked = (sRecord or "") ~= "" and (sShort and DB.getChild(nodeChar, sShort) or (not sShort and DB.findNode(sRecord)));
+		if tNew[sLabel] and not bLinked then
+			table.insert(a, sLabel);
+		end
+	end
+	return a;
 end
 
 local function canUpdate(rEntry, rResult)
@@ -510,7 +537,9 @@ function check(nodeChar, bReuse)
 		end
 		if rResult then
 			local rPlan = plan(rEntry, rResult);
-			local aKey = { rEntry.type, string.lower(rEntry.name), rResult.state };
+			-- Heightened Cast's hidden copies are called "Bolt (Rank 3)" and belong to the line of "Bolt".
+			local sRowName = string.lower(rEntry.hidden and (string.gsub(rEntry.name, "%s*%(Rank %d+%)$", "")) or rEntry.name);
+			local aKey = { rEntry.type, sRowName, rResult.state };
 			if not rEntry.activity then
 				table.insert(aKey, table.concat(rResult.texts, ","));
 				for _, d in ipairs(rResult.diffs) do
@@ -519,7 +548,7 @@ function check(nodeChar, bReuse)
 			end
 			local sKey = table.concat(aKey, "|");
 			-- The copy on the Actions tab joins the line of its feat or item.
-			local sShort = rEntry.type .. "|" .. string.lower(rEntry.name) .. "|" .. rResult.state;
+			local sShort = rEntry.type .. "|" .. sRowName .. "|" .. rResult.state;
 			local row = tRows[sKey] or (rEntry.activity and tRows[sShort]) or nil;
 			if not row then
 				row = { key = "refresh|" .. sKey, name = rEntry.name, type = rEntry.type, state = rResult.state, result = rResult, source = rEntry.source,
@@ -535,6 +564,10 @@ function check(nodeChar, bReuse)
 			row.canupdate = row.canupdate or rPlan.any;
 			row.canundo = row.canundo or DB.getValue(rEntry.node, "sr_sig", "") ~= "";
 			row.effects = row.effects or rPlan.automation;
+			if rPlan.automation then
+				row.unlinked = row.unlinked or unlinked(nodeChar, rResult);
+			end
+			row.replacestext = row.replacestext or ((rPlan.actions or rPlan.automation) and #rPlan.texts > 0);
 			row.blocked = row.blocked or rPlan.blocked;
 			-- Ticked for the player only if nothing of theirs can be lost or counted twice.
 			row.ticked = row.ticked and rPlan.safe;
@@ -613,6 +646,13 @@ function rowDetail(row)
 	end
 	if row.effects then
 		table.insert(a, "Adds a permanent effect. If you entered this bonus by hand (Misc of a skill, save, AC...), remove it there, or it counts twice.");
+	end
+	if row.unlinked and #row.unlinked > 0 then
+		table.insert(a, "The character already has this effect, not linked to this entry: " .. table.concat(row.unlinked, "; ")
+			.. ". Delete one of the two after the update, or it counts twice.");
+	end
+	if row.replacestext then
+		table.insert(a, "The update also replaces the rules text (" .. table.concat(row.result.texts, ", ") .. "). Notes you wrote into it would be lost until Undo.");
 	end
 	if row.blocked then
 		table.insert(a, "Its automation can't be updated here: remove the entry from the sheet and add it again from the module.");
@@ -706,9 +746,27 @@ local function entrySignature(node, sType)
 	return sType .. "|" .. hash(table.concat(a, "\n"));
 end
 
+local linkedEffects;
+
+local function effectText(nodeEffect)
+	return DB.getValue(nodeEffect, "label", "") .. "/" .. DB.getValue(nodeEffect, "isactive", 0) .. "/" .. DB.getValue(nodeEffect, "apply", "");
+end
+
+-- Has one of the effects the update made been changed or switched off since? Missing ones don't count: taking an item off removes them.
+local function areEffectsEdited(node)
+	local sKnown = DB.getValue(node, "sr_undo.neweffects", "");
+	local nodeChar = sKnown ~= "" and DB.findNode(string.match(DB.getPath(node), "^charsheet%.[^%.]+") or "");
+	for _, nodeEffect in ipairs(nodeChar and linkedEffects(nodeChar, node) or {}) do
+		if not string.find(sKnown, "\n" .. effectText(nodeEffect) .. "\n", 1, true) then
+			return true;
+		end
+	end
+	return false;
+end
+
 function isEditedSince(node)
 	local sSig = DB.getValue(node, "sr_sig", "");
-	return sSig ~= "" and sSig ~= entrySignature(node, string.match(sSig, "^(%a+)|") or "");
+	return sSig ~= "" and (sSig ~= entrySignature(node, string.match(sSig, "^(%a+)|") or "") or areEffectsEdited(node));
 end
 
 -- After a known error was corrected in an updated entry. An entry the player had changed keeps asking.
@@ -740,7 +798,7 @@ local function copyValue(nodeFrom, nodeTo, sField)
 end
 
 -- The permanent effects that came from an entry.
-local function linkedEffects(nodeChar, node)
+function linkedEffects(nodeChar, node)
 	local a = {};
 	local sPath = DB.getPath(node);
 	-- Exported characters have the link in a short form: "....featlist.id-00001".
@@ -769,6 +827,8 @@ local function updateEntry(nodeChar, rEntry)
 	local node, nodeRecord, rPlan = rEntry.node, rEntry.record.node, rEntry.plan;
 	local bEdited = isEditedSince(node);
 	local nodeUndo = DB.createChild(node, "sr_undo");
+	-- The mark comes first: should a script error stop the update halfway, Undo is still offered.
+	DB.setValue(node, "sr_sig", "string", rEntry.type .. "|edited");
 	-- Each part is saved once: with a second update, Undo still leads back to the first state.
 	local function first(sPart)
 		if DB.getValue(nodeUndo, "saved." .. sPart, 0) == 1 then
@@ -808,8 +868,12 @@ local function updateEntry(nodeChar, rEntry)
 		end
 		copyValue(nodeRecord, node, "automation");
 		applyAutomation(nodeChar, node, rEntry.type);
+		local s = "\n";
+		for _, nodeEffect in ipairs(linkedEffects(nodeChar, node)) do
+			s = s .. effectText(nodeEffect) .. "\n";
+		end
+		DB.setValue(nodeUndo, "neweffects", "string", s);
 	end
-	DB.setValue(node, "sr_sig", "string", rEntry.type .. "|" .. (bEdited and "edited" or ""));
 	if not bEdited then
 		sign(node);
 	end
@@ -840,8 +904,15 @@ function undoEntry(nodeChar, node)
 		copyValue(nodeUndo, node, "automation");
 		if DB.getValue(nodeUndo, "carried", 0) == DB.getValue(node, "carried", 0) then
 			for _, nodeSaved in pairs(DB.getChildList(nodeUndo, "effects")) do
-				CharManager.addPermanentEffect(nodeChar, node, DB.getValue(nodeSaved, "label", ""), DB.getValue(nodeSaved, "isactive", 0) == 1,
-					DB.getValue(nodeSaved, "apply", ""), true);
+				local sLabel, nActive = DB.getValue(nodeSaved, "label", ""), DB.getValue(nodeSaved, "isactive", 0);
+				CharManager.addPermanentEffect(nodeChar, node, sLabel, nActive == 1, DB.getValue(nodeSaved, "apply", ""), true);
+				if nActive ~= 0 and nActive ~= 1 then -- "skip"
+					for _, nodeEffect in ipairs(linkedEffects(nodeChar, node)) do
+						if DB.getValue(nodeEffect, "label", "") == sLabel then
+							DB.setValue(nodeEffect, "isactive", "number", nActive);
+						end
+					end
+				end
 			end
 		else
 			-- Put on or taken off since: as the old automation has it now.
