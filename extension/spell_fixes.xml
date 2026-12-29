@@ -26,7 +26,12 @@
 				name.setValue(row.name);
 				copies.setValue(tostring(row.shown));
 				state.setValue(SpellFixes.STATE_TEXT[row.state]);
-				local aText = SpellFixes.changeTexts(row.fix);
+				local aText = {};
+				for _, rFix in ipairs(row.fixes) do
+					for _, s in ipairs(SpellFixes.changeTexts(rFix)) do
+						table.insert(aText, s);
+					end
+				end
 				change.setValue((aText[1] or "") .. (#aText > 1 and ("  (+" .. (#aText - 1) .. " more)") or ""));
 				local sColor = nil;
 				if row.state == "wrong" then
@@ -38,7 +43,7 @@
 				end
 				state.setColor(sColor);
 				tick.setVisible(canTick());
-				setTicked(row.wrong &gt; 0 and not row.fix.optional);
+				setTicked(row.wrong &gt; 0 and not row.optional);
 			end
 			function getData()
 				return _row;

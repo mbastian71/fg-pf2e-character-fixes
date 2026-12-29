@@ -65,7 +65,7 @@ function setEnabled(nodeChar, bOn)
 end
 
 -- Player tags and suffixes: "*(S) (B) Gravity Wave", "Fireball (Rank 6)", "Heal (AE)".
-function cleanName(s)
+local function plainName(s)
 	s = string.gsub(tostring(s or ""), "^[%s%*]*", "");
 	local n;
 	repeat
@@ -75,7 +75,11 @@ function cleanName(s)
 	repeat
 		s, n = string.gsub(s, "%s*%([^()]*%)%s*$", "");
 	until n == 0;
-	return string.lower(trim(s));
+	return trim(s);
+end
+
+function cleanName(s)
+	return string.lower(plainName(s));
 end
 
 -- { "d6", "d6", "d10" } (or "2d6+1d10") -> "1d10+2d6", the form used in the fix data.
@@ -152,7 +156,8 @@ end
 -- Writes tNew; tOld: the line's present values (only differences are written), or nil.
 local function writeLine(node, tNew, tOld)
 	for _, k in ipairs(FIELDS) do
-		if not tOld or tOld[k] ~= tNew[k] then
+		-- Without a stat, statmult reads as 1 whatever the field holds: write it when a stat comes in.
+		if not tOld or tOld[k] ~= tNew[k] or (k == "statmult" and tNew.stat ~= "" and tOld.stat == "") then
 			local v = tNew[k];
 			if k == "dice" then
 				v = diceTable(v);
@@ -201,14 +206,21 @@ local function forEachLine(nodeSpell, fn)
 	end
 end
 
--- What identifies an entry's actions for "changed since the fix": lines, labels, saves.
-local function signature(nodeSpell)
+-- What identifies an entry's actions for "changed since the fix". Versions up to 0.3.1 compared fewer fields;
+-- bOld gives their form, so that entries fixed then are still recognised.
+local MORE_FIELDS = { "atktype", "onmissdamage", "resultstate", "savedcmod", "savedctype", "skilltype", "skilldcmod", "skilldctype", "healtype", "apply" };
+local NEW_FORM = "2|";
+local function signature(nodeSpell, bOld)
 	local a = {};
 	for _, nodeAction in pairs(DB.getChildList(nodeSpell, "actions")) do
 		local aParts = { "a" };
 		for _, k in ipairs({ "type", "label", "savetype", "durmod", "durunit", "targeting" }) do
 			local v = DB.getValue(nodeAction, k, "");
 			table.insert(aParts, tonumber(v) and string.format("%g", v) or tostring(v));
+		end
+		for _, k in ipairs(bOld and {} or MORE_FIELDS) do
+			local v = tostring(DB.getValue(nodeAction, k, ""));
+			table.insert(aParts, (tonumber(v) == 0) and "" or v); -- an open sheet may fill in empty defaults
 		end
 		table.insert(a, table.concat(aParts, ":"));
 	end
@@ -220,7 +232,12 @@ local function signature(nodeSpell)
 		table.insert(a, table.concat(aParts, ","));
 	end);
 	table.sort(a);
-	return table.concat(a, "|");
+	return (bOld and "" or NEW_FORM) .. table.concat(a, "|");
+end
+
+local function isEditedSince(nodeSpell)
+	local sSig = DB.getValue(nodeSpell, "sf_sig", "");
+	return sSig ~= signature(nodeSpell, string.sub(sSig, 1, #NEW_FORM) ~= NEW_FORM);
 end
 
 local function castAction(nodeSpell)
@@ -273,9 +290,14 @@ local function fieldValue(r, nodeAction)
 	return DB.getValue(nodeAction, r[1], (r[2] == "number") and 0 or "");
 end
 
--- Does the effect last exactly this long? t = { number, unit }
-local function sameDuration(t, nodeAction)
-	return DB.getValue(nodeAction, "durmod", 0) == t[1] and DB.getValue(nodeAction, "durunit", "") == t[2];
+-- Does the effect last one of these times? a = { { number, unit }, ... }
+local function hasDuration(a, nodeAction)
+	for _, t in ipairs(a) do
+		if DB.getValue(nodeAction, "durmod", 0) == t[1] and DB.getValue(nodeAction, "durunit", "") == t[2] then
+			return true;
+		end
+	end
+	return false;
 end
 
 -- State of one entry for a fix:
@@ -315,9 +337,9 @@ function entryState(rFix, nodeSpell)
 					bRight = true;
 				end
 			end
-			if rFix.duration and sameDuration(rFix.duration.old, nodeAction) then
+			if rFix.duration and hasDuration(rFix.duration.old, nodeAction) then
 				bWrong = true;
-			elseif rFix.duration and sameDuration(rFix.duration.new, nodeAction) then
+			elseif rFix.duration and hasDuration({ rFix.duration.new }, nodeAction) then
 				bRight = true;
 			end
 			for _, r in ipairs(rFix.labels or {}) do
@@ -370,7 +392,7 @@ local function applyToEntry(rFix, nodeSpell)
 		return false;
 	end
 	local sOldSig = DB.getValue(nodeSpell, "sf_sig", "");
-	local bEdited = sOldSig ~= "" and sOldSig ~= signature(nodeSpell);
+	local bEdited = sOldSig ~= "" and isEditedSince(nodeSpell);
 	if sOldSig == "" then
 		if DB.getChild(nodeSpell, "sf_undo") then
 			DB.deleteChild(nodeSpell, "sf_undo");
@@ -425,7 +447,7 @@ local function applyToEntry(rFix, nodeSpell)
 				end
 			end
 			local sLabel = DB.getValue(nodeAction, "label", "");
-			if rFix.duration and sameDuration(rFix.duration.old, nodeAction) then
+			if rFix.duration and hasDuration(rFix.duration.old, nodeAction) then
 				DB.setValue(nodeAction, "durmod", "number", rFix.duration.new[1]);
 				DB.setValue(nodeAction, "durunit", "string", rFix.duration.new[2]);
 			end
@@ -460,10 +482,6 @@ local function applyToEntry(rFix, nodeSpell)
 	-- Applied again after the player's own changes: keep a signature that never matches, so Undo still asks.
 	DB.setValue(nodeSpell, "sf_sig", "string", (bEdited and "edited|" or "") .. signature(nodeSpell));
 	return true;
-end
-
-local function isEditedSince(nodeSpell)
-	return DB.getValue(nodeSpell, "sf_sig", "") ~= signature(nodeSpell);
 end
 
 local function undoEntry(nodeSpell)
@@ -594,7 +612,8 @@ local function applyChar(rFix, nodeChar)
 		local nodeEffect = findEffect(nodeChar, r[1]);
 		local bHasNew = r[2] and findEffect(nodeChar, r[2]) ~= nil;
 		if nodeEffect then
-			DB.setValue(nodeChar, sKey .. ".effect" .. i, "number", 1);
+			-- 1 = changed or removed here; 3 = the right one was there as well, so only the wrong one was removed.
+			DB.setValue(nodeChar, sKey .. ".effect" .. i, "number", (bHasNew and not bFixed) and 3 or 1);
 			if r[2] and not bHasNew then
 				DB.setValue(nodeEffect, "label", "string", r[2]);
 			else
@@ -608,8 +627,12 @@ local function applyChar(rFix, nodeChar)
 			addEffect(nodeChar, nodeSource, r[2]);
 		end
 	end
-	if rFix.add and not findEffect(nodeChar, rFix.add) then
-		addEffect(nodeChar, nodeSource, rFix.add);
+	if rFix.add then
+		if not findEffect(nodeChar, rFix.add) then
+			addEffect(nodeChar, nodeSource, rFix.add);
+		elseif not bFixed then
+			DB.setValue(nodeChar, sKey .. ".kept", "number", 1); -- the player's own: Undo leaves it
+		end
 	end
 	for _, r in ipairs(rFix.skills or {}) do
 		local nodeSkill = findSkill(nodeChar, r[1]);
@@ -647,9 +670,11 @@ local function undoChar(rFix, nodeChar)
 			if nodeEffect then
 				DB.deleteNode(nodeEffect);
 			end
+		elseif DB.getValue(nodeChar, sKey .. ".effect" .. i, 0) == 3 and nodeSource and not findEffect(nodeChar, r[1]) then
+			addEffect(nodeChar, nodeSource, r[1]);
 		end
 	end
-	local nodeAdded = rFix.add and findEffect(nodeChar, rFix.add);
+	local nodeAdded = rFix.add and DB.getValue(nodeChar, sKey .. ".kept", 0) ~= 1 and findEffect(nodeChar, rFix.add);
 	if nodeAdded then
 		DB.deleteNode(nodeAdded);
 	end
@@ -707,15 +732,16 @@ local function forEachRecord(nodeChar, fn)
 	end
 end
 
--- One row per fix with at least one entry on the sheet:
--- { fix, name, state, wrong, fixed, entries = { { node, place, hidden, state } } }
--- No record may match two entry fixes: they would share sf_undo and sf_sig.
+-- One row per fix name with at least one entry on the sheet:
+-- { fixes, name, optional, state, wrong, fixed, entries = { { fix, node, place, hidden, state } } }
+-- A name can have several fixes for different ranks or levels. An entry gets only one of them: it has
+-- one sf_undo and sf_sig. Entries fixed by a version whose fix is gone keep a row, for Undo.
 function getRows(nodeChar)
 	local aRows, tRows = {}, {};
 	if not nodeChar then
 		return aRows;
 	end
-	local tFixes, aCharFixes = {}, {};
+	local tFixes, aCharFixes, tGone = {}, {}, {};
 	local function addName(sName, rFix)
 		local sKey = cleanName(sName);
 		tFixes[sKey] = tFixes[sKey] or {};
@@ -739,13 +765,17 @@ function getRows(nodeChar)
 		end
 	end
 	local function addEntry(rFix, node, sPlace, bHidden, sState, bFixed)
-		local row = tRows[rFix];
+		local row = tRows[rFix.name];
 		if not row then
-			row = { fix = rFix, name = rFix.name, wrong = 0, fixed = 0, shown = 0, entries = {}, states = {} };
-			tRows[rFix] = row;
+			row = { fixes = {}, name = rFix.name, optional = rFix.optional, wrong = 0, fixed = 0, shown = 0, entries = {}, states = {} };
+			tRows[rFix.name] = row;
 			table.insert(aRows, row);
 		end
-		table.insert(row.entries, { node = node, place = sPlace, hidden = bHidden, state = sState });
+		if not row.fixes[rFix] then
+			row.fixes[rFix] = true;
+			table.insert(row.fixes, rFix);
+		end
+		table.insert(row.entries, { fix = rFix, node = node, place = sPlace, hidden = bHidden, state = sState });
 		row.states[sState] = true;
 		row.shown = row.shown + (bHidden and 0 or 1);
 		row.wrong = row.wrong + (sState == "wrong" and 1 or 0);
@@ -753,10 +783,10 @@ function getRows(nodeChar)
 	end
 	local nCharLevel = DB.getValue(nodeChar, "level", 0);
 	local function concerns(rFix, node, nRank)
-		if DB.getValue(node, "sf_sig", "") ~= "" then
-			return true; -- fixed before: always listed, for Undo
-		end
 		if rFix.minlevel and nCharLevel < rFix.minlevel then
+			return false;
+		end
+		if rFix.maxlevel and nCharLevel > rFix.maxlevel then
 			return false;
 		end
 		if rFix.minrank and (nRank or 0) < rFix.minrank then
@@ -777,16 +807,23 @@ function getRows(nodeChar)
 		return true;
 	end
 	local function check(node, sPlace, bHidden, bRecord, bItem, nRank)
+		local bFixed = DB.getValue(node, "sf_sig", "") ~= "";
 		for _, rFix in ipairs(tFixes[cleanName(DB.getValue(node, "name", ""))] or {}) do
+			-- Not if it is another strength of the item, or if the character's level or the spell's rank doesn't fit.
 			-- An item, feat or activity without actions has nothing to correct, unless the fix brings them.
-			if not concerns(rFix, node, nRank) then
-				-- another strength of the item, or the character's level or the spell's rank doesn't fit
-			elseif not bRecord or (rFix.records and ((rFix.actions and bItem) or (not rFix.actions and #DB.getChildList(node, "actions") > 0))) then
+			if concerns(rFix, node, nRank) and (not bRecord
+					or (rFix.records and (bFixed or (rFix.actions and bItem) or (not rFix.actions and #DB.getChildList(node, "actions") > 0)))) then
 				local sState = entryState(rFix, node);
-				if not (bRecord and rFix.rank and sState == "custom") then
-					addEntry(rFix, node, sPlace, bHidden, sState, DB.getValue(node, "sf_sig", "") ~= "");
+				if bFixed or not (bRecord and rFix.rank and sState == "custom") then
+					addEntry(rFix, node, sPlace, bHidden, sState, bFixed);
+					return;
 				end
 			end
+		end
+		if bFixed then
+			local sName = plainName(DB.getValue(node, "name", ""));
+			tGone[sName] = tGone[sName] or { name = sName, note = "Fixed by an earlier version. The fix isn't part of this one any more; Undo still works." };
+			addEntry(tGone[sName], node, sPlace, bHidden, "fixed", true);
 		end
 	end
 	forEachEntry(nodeChar, function(node, sPlace, bHidden, nRank)
@@ -831,6 +868,14 @@ local STATE_DETAIL = {
 	empty = "has no actions; add the spell again from the module to get them",
 };
 
+local function plural(n, s)
+	return n .. " " .. s .. (n == 1 and "" or "s");
+end
+
+local function durationText(t)
+	return (t[1] == 0) and "no limit" or plural(t[1], (t[2] == "") and "round" or t[2]);
+end
+
 -- The changes of a fix, one text per change.
 function changeTexts(rFix)
 	local a = {};
@@ -854,7 +899,11 @@ function changeTexts(rFix)
 		end
 	end
 	if rFix.duration then
-		table.insert(a, string.format("duration: %d %s  ->  %d %s", rFix.duration.old[1], rFix.duration.old[2], rFix.duration.new[1], rFix.duration.new[2]));
+		local aOld = {};
+		for _, t in ipairs(rFix.duration.old) do
+			table.insert(aOld, durationText(t));
+		end
+		table.insert(a, "duration: " .. table.concat(aOld, " or ") .. "  ->  " .. durationText(rFix.duration.new));
 	end
 	for _, tAction in ipairs(rFix.actions or {}) do
 		table.insert(a, "adds the effect " .. tAction.label);
@@ -882,11 +931,13 @@ end
 
 function rowDetail(row)
 	local a = { row.name };
-	for _, s in ipairs(changeTexts(row.fix)) do
-		table.insert(a, "   " .. s);
-	end
-	if row.fix.note then
-		table.insert(a, "   " .. row.fix.note);
+	for _, rFix in ipairs(row.fixes) do
+		for _, s in ipairs(changeTexts(rFix)) do
+			table.insert(a, "   " .. s);
+		end
+		if rFix.note then
+			table.insert(a, "   " .. rFix.note);
+		end
 	end
 	table.insert(a, "On your sheet:");
 	for _, e in ipairs(row.entries) do
@@ -909,10 +960,6 @@ local function checkChar(nodeChar)
 	return nil;
 end
 
-local function plural(n, s)
-	return n .. " " .. s .. (n == 1 and "" or "s");
-end
-
 -- tNames: set of spell names (row.name). Both return a message; undo returns also whether it
 -- wants a confirmation (entries changed after the fix), unless bForce.
 function applyFixes(nodeChar, tNames)
@@ -927,9 +974,9 @@ function applyFixes(nodeChar, tNames)
 			for _, e in ipairs(row.entries) do
 				local bDone;
 				if e.node then
-					bDone = applyToEntry(row.fix, e.node);
+					bDone = applyToEntry(e.fix, e.node);
 				else
-					bDone = applyChar(row.fix, nodeChar);
+					bDone = applyChar(e.fix, nodeChar);
 				end
 				if bDone and not e.hidden then
 					nCopies = nCopies + 1;
@@ -955,7 +1002,7 @@ function undoFixes(nodeChar, tNames, bForce)
 			local bEdited = false;
 			for _, e in ipairs(row.entries) do
 				if not e.node then
-					table.insert(aChar, row.fix);
+					table.insert(aChar, e.fix);
 				elseif DB.getValue(e.node, "sf_sig", "") ~= "" then
 					table.insert(aNodes, e.node);
 					bEdited = bEdited or isEditedSince(e.node);

@@ -71,6 +71,10 @@ if arg[2] then
 	local nodeChar = walk("charsheet.a");
 	nodeChar.kids.sf_enabled = nil;
 	setEnabled(nodeChar, true);
+	-- Fixes applied before the export: shown as they are, then taken back, so that the check starts from the original values.
+	local tDone = {};
+	for _, r in ipairs(getRows(nodeChar)) do if r.fixed > 0 then tDone[r.name] = true; print("\n[" .. STATE_TEXT[r.state] .. "] " .. rowDetail(r)); end end
+	if next(tDone) then print("\nFixed before the export: " .. undoFixes(nodeChar, tDone, true)) end
 	-- A deleted effect comes back as a new node, so effects are compared as a set of labels.
 	local function effects() local a = {}; for _, e in ipairs(DB.getChildList(nodeChar, "effects")) do table.insert(a, DB.getValue(e, "label", "")) end table.sort(a); return table.concat(a, "|") end
 	local function dumpAll() local e = nodeChar.kids.effects; nodeChar.kids.effects = nil; local r = dump(nodeChar); nodeChar.kids.effects = e; return r .. effects() end
@@ -266,8 +270,15 @@ check(select(2, undoFixes(nodeC, { Shield = true })) == true, "edited, then appl
 undoFixes(nodeC, { Shield = true }, true); check(act(SH) == "RESIST: 5 all", "forced undo");
 local TV = C .. ".spellset.id-1.levels.level0.spells.id-2";
 spell(TV, "Tangle Vine", { { type = "effect", label = "x", resultstate = "success" } });
-check(rowOf(nodeC, "Tangle Vine").state == "wrong", "Tangle Vine at level 17: listed");
-set(C .. ".level", 5); check(rowOf(nodeC, "Tangle Vine") == nil, "Tangle Vine at level 5: not listed");
+local function vine() local a = DB.getChildList(walk(TV), "actions"); return DB.getValue(a[1], "durmod", 0) .. " " .. DB.getValue(a[1], "durunit", "") end
+local function setVine(n) spell(TV, "Tangle Vine", { { type = "effect", label = "x", resultstate = "success", durmod = n, durunit = "" } }) end
+setVine(1); applyFixes(nodeC, { ["Tangle Vine"] = true }); check(vine() == "1 minute", "Tangle Vine at level 17: 1 minute");
+undoFixes(nodeC, { ["Tangle Vine"] = true }); check(vine() == "1 ", "Tangle Vine undone");
+setVine(2); check(rowOf(nodeC, "Tangle Vine").state == "wrong", "Tangle Vine at level 17: 2 rounds are too short as well");
+set(C .. ".level", 5); setVine(1); applyFixes(nodeC, { ["Tangle Vine"] = true }); check(vine() == "2 ", "Tangle Vine at level 5: 2 rounds");
+undoFixes(nodeC, { ["Tangle Vine"] = true });
+set(C .. ".level", 1); check(rowOf(nodeC, "Tangle Vine") == nil, "Tangle Vine at level 1: not listed");
+set(C .. ".level", 5);
 for n, b in pairs({ ["Darkvision Elixir, lesser"] = true, ["Darkvision Elixir (Lesser)"] = true, ["Darkvision Elixir (Greater)"] = false, ["Darkvision Elixir - moderate"] = false }) do
 	rec(C .. ".inventorylist.id-3", n, {}); check((rowOf(nodeC, "Darkvision Elixir (Lesser)") ~= nil) == b, n .. (b and ": listed" or ": not listed"));
 end
@@ -289,13 +300,37 @@ for _, t in ipairs({ { 1, 10, "minute" }, { 2, 10, "minute" }, { 3, 60, "minute"
 spell(INV .. "5.spells.id-3", "See the Unseen", { { type = "effect", label = "See the Unseen", durmod = 10, durunit = "minute" } });
 sPre = dump(nodeC);
 local rIO = rowOf(nodeC, "Illusory Object");
-check(rIO.wrong == 1 and #rIO.entries == 2, "Illusory Object: rank 2 to fix, 60 minutes left alone, ranks 1 and 5 not listed");
+check(rIO.wrong == 2 and #rIO.entries == 3 and #rIO.fixes == 2, "Illusory Object: one row, ranks 2 and 5 to fix, 60 minutes left alone, rank 1 not listed");
 applyFixes(nodeC, { ["Illusory Object"] = true, ["See the Unseen"] = true });
 local function dur(s) return DB.getValue(walk(s), "actions.id-1.durmod") .. " " .. DB.getValue(walk(s), "actions.id-1.durunit"); end
-check(dur(INV .. "2.spells.id-2") == "1 hour" and dur(INV .. "3.spells.id-2") == "60 minute" and dur(INV .. "5.spells.id-2") == "10 minute", "Illusory Object: 1 hour at rank 2, nothing else changed");
+check(dur(INV .. "2.spells.id-2") == "1 hour" and dur(INV .. "3.spells.id-2") == "60 minute" and dur(INV .. "5.spells.id-2") == "0 ", "Illusory Object: 1 hour at rank 2, no limit at rank 5");
 check(dur(INV .. "5.spells.id-3") == "8 hour" and rowOf(nodeC, "See the Unseen").state == "fixed", "See the Unseen: 8 hours at rank 5");
 undoFixes(nodeC, { ["Illusory Object"] = true, ["See the Unseen"] = true });
 check(dump(nodeC) == sPre, "durations undone exactly");
+
+-- A fix that a later version no longer has: Undo must stay possible
+applyFixes(nodeC, { ["See the Unseen"] = true });
+local aAll = FixesData.FIXES; FixesData.FIXES = {};
+local rGone = rowOf(nodeC, "See the Unseen");
+check(rGone ~= nil and rGone.state == "fixed" and string.find(rowDetail(rGone), "earlier version") ~= nil, "fix gone from the data: still listed as fixed");
+undoFixes(nodeC, { ["See the Unseen"] = true }); FixesData.FIXES = aAll;
+check(dump(nodeC) == sPre, "and undone exactly");
+
+-- Applied by 0.3.1 or older: the signature had fewer fields, the entry doesn't count as edited
+applyFixes(nodeC, { ["See the Unseen"] = true });
+local nodeOld = walk(INV .. "5.spells.id-3");
+local sNewSig = DB.getValue(nodeOld, "sf_sig");
+set(INV .. "5.spells.id-3.actions.id-1.resultstate", "success");
+check(select(2, undoFixes(nodeC, { ["See the Unseen"] = true })) == true, "changed result state after the fix: Undo asks");
+nodeOld.kids.actions.kids["id-1"].kids.resultstate = nil;
+check(string.sub(sNewSig, 1, 2) == "2|" and select(2, undoFixes(nodeC, { ["See the Unseen"] = true })) == false and dump(nodeC) == sPre, "changed back: Undo doesn't ask");
+
+-- The player had the right effect already: Undo leaves it
+rec(C .. ".inventorylist.id-9", "Diplomat's Badge", { carried = 2 });
+DB.setValue(walk(C .. ".effects", nil, true) or DB.createChild(nodeC, "effects"), "mine.label", "string", "SKILL: +1 item, diplomacy");
+set(C .. ".skilllist.id-3.misc", 1);
+applyFixes(nodeC, { ["Diplomat's Badge"] = true }); undoFixes(nodeC, { ["Diplomat's Badge"] = true });
+check(count("SKILL: +1 item, diplomacy") == 1, "Undo keeps the player's own effect");
 nodeC.parent.kids.c = nil;
 
 -- GM

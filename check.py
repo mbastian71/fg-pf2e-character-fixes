@@ -20,15 +20,20 @@ import json
 import re
 import sqlite3
 import sys
+import unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from zlib import crc32
 
 from pf2e_mcp import common, mechanics
 
 import build
+from build import shown_name
 
 ROOT = Path(__file__).resolve().parent
 LISTS = ('damagelist', 'heallist')
+DAMAGE_TYPES = {'bludgeoning', 'piercing', 'slashing', 'bleed', 'acid', 'cold', 'electricity', 'fire', 'sonic', 'vitality', 'void', 'force', 'spirit',
+                'mental', 'poison', 'precision', 'splash', 'persistent', 'nonlethal', 'magic', 'untyped'}
 ENERGY = {'acid', 'cold', 'electricity', 'fire', 'sonic', 'vitality', 'void'}
 CONDITIONS = ('blinded broken clumsy concealed confused controlled cursebound dazzled deafened doomed drained dying encumbered enfeebled '
               'fascinated fatigued fleeing friendly frightened grabbed helpful hidden hostile immobilized indifferent invisible '
@@ -53,16 +58,10 @@ def actions_of(e):
     return out
 
 
-def shown_name(s):
-    """The name without player tags and suffixes: '*(S) (B) Fireball (Rank 6) *' -> 'Fireball'. Like cleanName in the extension."""
-    s = re.sub(r'^[\s*]*(?:\([^()]{1,3}\)\s*)*', '', s or '')
-    s = re.sub(r'\s*\*+\s*$', '', s)
-    return re.sub(r'(?:\s*\([^()]*\))+\s*$', '', s).strip()
-
-
 def base_name(n):
-    """(spell, rank) for a name with its rank written out: 'Heal Grad 6' or 'Invisibility 4th Rank'. Rank None without one."""
-    n = n.replace('\\n', ' ').strip()
+    """(spell, rank) for a name with its rank written out: 'Heal Grad 6', 'Invisibility 4th Rank', 'Fireball (Rank 6)'. Rank None without one."""
+    n = re.sub(r'\(((?:rank|grad|rang)\s+\d+|\d+(?:st|nd|rd|th)[ -]rank)\)', r'\1', n.replace('\\n', ' '), flags=re.I)
+    n = shown_name(n)
     m = re.fullmatch(r'(.+?)\s+(?:(?:rank|grad|rang)\s+(\d+)\w?|(\d+)(?:st|nd|rd|th)[ -]rank)', n, re.I)
     return (m[1], int(m[2] or m[3])) if m else (shown_name(n), None)
 
@@ -175,6 +174,12 @@ def fix_rolls(actions, fd, base):
             i = idx[0][0]
             actions[i][lst] = [e for k, e in enumerate(actions[i][lst]) if (i, k) not in idx[1:]]
             idx = idx[:1]
+        by_type = {}
+        for i, j in idx:
+            e = line(actions[i][lst][j])
+            by_type.setdefault(e['type'], {}).setdefault(i, []).append(e)
+        if any(a != b for per_action in by_type.values() for a, b in itertools.combinations(per_action.values(), 2)):
+            return None, f'several {kind} actions roll different amounts (per number of actions, or per save result?), and none matches Foundry at every rank'
         if len(idx) == 1:
             i, j = idx[0]
             for v in variants(actions[i][lst][j], fd, base, healing):
@@ -203,6 +208,16 @@ def fix_rolls(actions, fd, base):
 
 
 # ── Turning "before and after" into small edits ───────────────────────────────
+
+def odd_types(actions, fd):
+    """Damage types on the sheet that don't exist, or differ when both sides have just one."""
+    have = {e['type'].split(',')[0].strip() for a in simple(actions) if a['type'] == 'damage' for e in a['damagelist']} - {''}
+    want = {p.get('type') for p in (fd.get('damage') or {}).values()} - {None, '', 'untyped'}
+    odd = sorted(t for t in have if t not in DAMAGE_TYPES)
+    if not odd and len(have) == len(want) == 1 and have != want and not (have | want <= ENERGY):
+        odd = sorted(have)
+    return [f"damage type {t}, Foundry has {', '.join(sorted(want)) or 'none'}: correct it by hand" for t in odd]
+
 
 def edits(old, new):
     """The line edits that lead from old to new (both from simple()). Raises ValueError when they aren't that simple."""
@@ -240,7 +255,8 @@ def misspelt(actions):
     for a in actions:
         for part in (a.get('label') or '').split(';') if a.get('type') == 'effect' else []:
             m = re.match(r'\s*([A-Za-z-]{5,})\s*(?::\s*\d+\s*)?$', part)
-            if m and m[1].lower() not in CONDITIONS:
+            if m and m[1].lower() not in CONDITIONS and not any(re.fullmatch(re.escape(m[1].lower().rstrip('e')) + '(e|ed)?', c) or c[:-2] + 'er' == m[1].lower()
+                                                                for c in CONDITIONS):  # "Fascinate" and "Controller" are words of their own
                 close = difflib.get_close_matches(m[1].lower(), CONDITIONS, 1, 0.85)
                 if close and [m[1], close[0].capitalize()] not in out:
                     out.append([m[1], close[0].capitalize()])
@@ -284,7 +300,8 @@ def check_spell(name, acts, sheet_heightened, index):
         return None, None, look + ['no actions on the sheet: add the spell again from the module, or roll by hand']
     if capped(acts):
         return None, None, look + ['a line has a maximum set by hand: not compared']
-    fix, why = {'name': name}, []
+    fix, why = {'name': shown_name(name)}, []
+    look += odd_types(acts, fd)
     h = fd.get('heightening') or {}
     if h.get('type') == 'interval' and fd.get('damage'):
         in_text, on_sheet = set(STEP.findall(rec['text'].partition('Heightened')[1] + rec['text'].partition('Heightened')[2])), set(STEP.findall(sheet_heightened))
@@ -295,7 +312,10 @@ def check_spell(name, acts, sheet_heightened, index):
             why.append(f"Foundry's data and text disagree on the step; used (+{step}) from the text")
         if on_sheet and step not in on_sheet:
             return None, None, look + [f'heightens every (+{step}) in Foundry, (+{"/".join(sorted(on_sheet))}) on the sheet: check the rules text']
-    if fd.get('damage') and not (only and only >= base and all(matches(acts, fd, base, h, [only]) for h in (False, True))):
+    if fd.get('damage') and only and only >= base:  # a copy for one rank: right at that rank is enough, and a fix would change it for all
+        if not all(matches(acts, fd, base, h, [only]) for h in (False, True)):
+            look.append(f'made for rank {only}, but the roll there differs from Foundry: correct it by hand')
+    elif fd.get('damage'):
         new, problem = fix_rolls(acts, fd, base)
         if problem:
             look.append(problem)
@@ -323,7 +343,7 @@ def check_spell(name, acts, sheet_heightened, index):
             why.append(f'no save on the sheet, {save["statistic"]} in Foundry')
         elif save['statistic'] not in have:
             look.append(f'{"/".join(sorted(have))} save on the sheet, {save["statistic"]} in Foundry')
-        elif save.get('basic') and any(a.get('savetype') == save['statistic'] and not a.get('onmissdamage') for a in casts):
+        elif save.get('basic') and not any(a.get('savetype') == save['statistic'] and a.get('onmissdamage') for a in casts):
             fix['half'] = save['statistic']
             why.append('a basic save, but "half on success" isn\'t set')
     labels = misspelt(acts)
@@ -333,30 +353,30 @@ def check_spell(name, acts, sheet_heightened, index):
     return (fix if len(fix) > 1 else None), '; '.join(why), look
 
 
-def check_character(path, index, known):
-    root = ET.parse(path).getroot()
-    ch = root.find('character')
-    if ch is None:
-        raise ValueError('not a Fantasy Grounds character export')
-    name = text(ch, 'name') or Path(path).stem
+def check_character(ch, name, index, known):
     fixes, done, todo, spells = [], [], collections.OrderedDict(), 0
     seen = {}
     for lv in ch.findall('spellset/*/levels/*'):
         for sp in lv.findall('spells/*'):
-            n = shown_name(text(sp, 'name'))
+            raw = text(sp, 'name')
+            n = shown_name(raw)
             if n:
-                seen.setdefault(n.lower(), (n, []))[1].append((actions_of(sp), text(sp, 'heightened')))
-    known_names = {shown_name(x).lower(): f for f in known for x in [f['name'], *f.get('names', [])]}
+                seen.setdefault(n.lower(), (n, []))[1].append((actions_of(sp), text(sp, 'heightened'), raw if base_name(raw)[1] else n))
+    known_names = {}
+    for f in known:
+        for x in {build.clean(x) for x in [f['name'], *f.get('names', [])]}:
+            known_names.setdefault(x, []).append(f)
     for key, (n, copies) in seen.items():
         spells += 1
-        listed = known_names.get(key)
+        listed = known_names.get(key, [])
         merged = None
-        for acts, heightened in {json.dumps(simple(a), sort_keys=True) + str([x.get('onmissdamage') for x in a]): (a, t) for a, t in copies}.values():
-            if not acts and any(a for a, _ in copies):
+        variants_seen = {json.dumps(simple(a), sort_keys=True) + str([x.get('onmissdamage') for x in a]) + full: (a, t, full) for a, t, full in copies}
+        for acts, heightened, full in variants_seen.values():
+            if not acts and any(a for a, _, _ in copies):
                 todo.setdefault(n, []).append('one copy has no actions: add it again from the module')
                 continue
-            fix, why, look = check_spell(n, acts, heightened, index)
-            if fix and listed and not build.mergeable(listed, fix):
+            fix, why, look = check_spell(full, acts, heightened, index)
+            if fix and any(not build.mergeable(f, fix) for f in listed):
                 look.append(f'also: {why}. Not added, because the known fix for this spell is a special one: check both together')
                 fix = None
             if fix:
@@ -382,8 +402,8 @@ def check_character(path, index, known):
                 if sugg and re.sub(r'\W', '', ''.join(sugg)).lower() not in re.sub(r'\W', '', have).lower():
                     leads.append((n, have or 'nothing', ''.join(sugg)))
     return {'name': name, 'level': text(ch, 'level'), 'spells': spells, 'fixes': fixes, 'done': done,
-            'todo': {k: v for k, v in todo.items() if v}, 'leads': list(dict.fromkeys(leads)), 'root': ch,
-            'listed': sorted({known_names[k]['name'] for k in seen if k in known_names})}
+            'todo': {k: v for k, v in todo.items() if v}, 'leads': list(dict.fromkeys(leads)), 
+            'listed': sorted({f['name'] for k in seen for f in known_names.get(k, [])})}
 
 
 # ── Output ────────────────────────────────────────────────────────────────────
@@ -414,8 +434,16 @@ def sheet_lua(ch):
         if t == 'string':
             return build.lua_string(e.text or '')
         return '""' if t else '{ ' + ', '.join(f'["{c.tag}"] = {lua(c)}' for c in e) + ' }'
-    parts = ('name', 'level', 'spellset', 'inventorylist', 'featlist', 'specialabilitylist', 'activityset', 'effects', 'skilllist', 'speed')
+    parts = ('name', 'level', 'spellset', 'inventorylist', 'featlist', 'specialabilitylist', 'activityset', 'effects', 'skilllist', 'speed', 'sf_char')
     return 'return { ' + ', '.join(f'{p} = {lua(ch.find(p))}' for p in parts if ch.find(p) is not None) + ' }\n'
+
+
+def slug(name):
+    """A folder name. Letters it can't express would make different names equal, so those get a checksum."""
+    plain = name.lower().translate(str.maketrans({'ä': 'ae', 'ö': 'oe', 'ü': 'ue', 'ß': 'ss'}))
+    plain = ''.join(c for c in unicodedata.normalize('NFKD', plain) if not unicodedata.combining(c))
+    short = re.sub(r'[^a-z0-9]+', '-', plain).strip('-')
+    return short if name.isascii() and short else f"{short or 'character'}-{crc32(name.encode()) & 0xffff:04x}"
 
 
 def main():
@@ -427,24 +455,29 @@ def main():
     if not files:
         sys.exit('No .xml files found.')
     index, known = Index(), build.load(ROOT / 'fixes' / 'known.json')
-    owners = {}
+    found = {}  # everything is read before anything is written
     for f in files:
         try:
-            r = check_character(f, index, known)
+            characters = ET.parse(f).getroot().findall('character')
+            if not characters:
+                raise ValueError('not a Fantasy Grounds character export')
         except (ET.ParseError, ValueError, OSError) as e:
             sys.exit(f'{f}: {e}')
-        slug = re.sub(r'[^a-z0-9]+', '-', r['name'].lower()).strip('-') or f.stem.lower()
-        if slug in owners:
-            sys.exit(f"{f} and {owners[slug]} are both \"{r['name']}\". Check only the current export of a character.")
-        owners[slug] = f
-        d = a.out / slug
+        for ch in characters:  # an export of the whole party has several
+            name = text(ch, 'name') or f.stem
+            if name in found:
+                sys.exit(f'{f} and {found[name][0]} are both "{name}". Check only the current export of a character.')
+            found[name] = f, ch
+    for name, (_, ch) in found.items():
+        r = check_character(ch, name, index, known)
+        d = a.out / slug(name)
         d.mkdir(parents=True, exist_ok=True)
         build.save(d / 'generated.json', r['fixes'])
         (d / 'report.md').write_text(report(r), encoding='utf-8')
-        (d / 'sheet.lua').write_text(sheet_lua(r['root']), encoding='utf-8')
+        (d / 'sheet.lua').write_text(sheet_lua(ch), encoding='utf-8')
         if not (d / 'fixes.json').exists():
             build.save(d / 'fixes.json', [])
-        print(f"{r['name']}: {len(r['fixes'])} spells fixed, {len(r['todo'])} spells to look at, {len(r['leads'])} other leads -> {d / 'report.md'}")
+        print(f"{name}: {len(r['fixes'])} spells fixed, {len(r['todo'])} spells to look at, {len(r['leads'])} other leads -> {d / 'report.md'}")
 
 
 if __name__ == '__main__':

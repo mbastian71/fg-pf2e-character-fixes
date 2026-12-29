@@ -14,13 +14,13 @@ something is wrong. A fix only touches values that are exactly the known wrong o
 | `save` | Adds a missing save: `fortitude`, `reflex` or `will` |
 | `half` | Turns on "half on success" for casts with this save |
 | `fields` | Other values of effects: `[{"field": "durunit", "type": "string", "old": "", "new": "minute"}]`. Optional: `"unit"` (only effects with this duration unit), `"result": true` (only effects tied to a check result) |
-| `duration` | Duration of effects, number and unit together: `{"old": [10, "minute"], "new": [1, "hour"]}`. Units: `minute`, `hour`, `day`, empty for rounds |
+| `duration` | Duration of effects, number and unit together: `{"old": [10, "minute"], "new": [1, "hour"]}`. Units: `minute`, `hour`, `day`, empty for rounds. `[0, ""]` is no limit. `old` can be a list: `[[1, ""], [2, ""]]` |
 | `heal` | A healing spell that rolls damage: `{"old": LINE, "new": LINE, "add": LINE}` |
 | `actions` | Actions for an item that has none, for example `[{"type": "effect", "order": 1, "label": "VISION: darkvision", "durmod": 10, "durunit": "minute", "targeting": "self"}]` |
 | `names` | More names it goes by, such as the scroll |
 | `records` | `true`: also items, feats and activities, not only spells |
 | `rank` | Only actions of this spell rank (scrolls and wands) |
-| `minrank`, `maxrank`, `minlevel` | Only entries listed at this rank or higher, or up to this rank; only from this character level on |
+| `minrank`, `maxrank`, `minlevel`, `maxlevel` | Only entries listed at these ranks, or only at these character levels. One name can have several fixes if their ranges don't overlap |
 | `exact` | `true`: only the full names in `names`, brackets included |
 
 `LINE` always has all seven values:

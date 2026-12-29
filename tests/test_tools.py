@@ -58,6 +58,12 @@ def entry(name, *actions):
     return {'name': name, 'actions': list(actions)}
 
 
+def party(path, *exports):
+    parts = [x.read_text(encoding='utf-8')[len('<root>'):-len('</root>')] for x in exports]
+    path.write_text('<root>' + ''.join(parts) + '</root>', encoding='utf-8')
+    return path
+
+
 def damage(dice, stat='', kind='fire', lst='damagelist'):
     return {'type': 'damage' if lst == 'damagelist' else 'heal', lst: [{'dice': dice, 'dicestat': stat, 'type': kind}]}
 
@@ -127,6 +133,60 @@ class Tools(unittest.TestCase):
             self.assertFalse((self.out / 'dist2').exists())
         finally:
             own.write_text(before)
+
+    def check_one(self, name, *spells, **more):
+        out = self.out.parent / 'more'
+        self.run_tool('check.py', export(name, list(spells), **more), '--out', out)
+        d = out / check.slug(name)
+        return {f['name']: f for f in build.load(d / 'generated.json')}, (d / 'report.md').read_text(encoding='utf-8')
+
+    def test_a_party_export_has_all_characters(self):
+        out = self.out.parent / 'party'
+        self.run_tool('check.py', party(Path(TMP.name) / 'party.xml', self.alice, self.bob), '--out', out)
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ['alice', 'bob'])
+        self.assertEqual(build.load(out / 'alice' / 'generated.json'), build.load(self.out / 'alice' / 'generated.json'))
+
+    def test_actions_with_different_amounts_are_only_reported(self):
+        fixes, text = self.check_one('Cleo', entry('Test Bolt', {'type': 'cast', 'savetype': 'reflex', 'onmissdamage': 'half'}, damage('2d6'), damage('3d6')))
+        self.assertEqual(fixes, {})
+        self.assertIn('roll different amounts', text)
+
+    def test_a_copy_for_one_rank_is_not_changed(self):
+        cast = {'type': 'cast', 'savetype': 'reflex', 'onmissdamage': 'half'}
+        fixes, text = self.check_one('Dora', entry('Test Bolt (Rank 5)', cast, damage('10d6')), entry('Good Bolt (Rank 5)', damage('9d6')))
+        self.assertEqual(fixes, {})
+        self.assertNotIn('Test Bolt', text)
+        self.assertIn('made for rank 5', text)
+
+    def test_wrong_damage_type_is_reported(self):
+        self.assertIn('damage type negative', self.check_one('Emil', entry('Good Bolt', damage('2d6', 'sl', kind='negative')))[1])
+
+    def test_export_after_apply_still_builds(self):
+        undo = [damage('6d6')]
+        sp = {'name': 'Test Bolt', 'actions': [{'type': 'cast', 'savetype': 'reflex', 'onmissdamage': 'half'}, damage('2d6', 'sl')], 'sf_undo': undo, 'sf_sig': 'x'}
+        out = self.out.parent / 'after'
+        self.run_tool('check.py', export('Finn', [sp]), '--out', out)
+        self.assertEqual(build.load(out / 'finn' / 'generated.json'), [])
+        self.assertIn('finn: dry run ok', self.run_tool('build.py', '--from', out, '--dist', out / 'dist').stdout)
+        self.assertIn('Fixed before the export: Undone', (out / 'finn' / 'preview.txt').read_text(encoding='utf-8'))
+
+    def test_folder_names_differ(self):
+        self.assertEqual(check.slug('Alice B.'), 'alice-b')
+        names = ['Jäger', 'Jager', 'Jaeger', 'Ольга', 'Иван', '']
+        self.assertEqual(len({check.slug(n) for n in names}), len(names))
+
+    def test_wrong_types_are_refused(self):
+        line = {'dice': '1d6', 'dicestat': '', 'dicemod': 0, 'bonus': 0, 'stat': '', 'statmult': 1, 'type': ''}
+        for bad in ({'minrank': '4', 'save': 'will'}, {'names': 'X', 'save': 'will'}, {'lines': {}}, {'labels': [['a']]}, {'duration': {'old': [], 'new': [1, 'hour']}},
+                    {'duration': {'old': [1, 'hour'], 'new': [1, 'hour']}}, {'actions': [{'type': 'effect', 'label': 'x', 'end': 1}]}, {'save': 5},
+                    {'lines': [{'list': 'damagelist', 'old': line, 'new': {**line, 'bonus': '1'}}]}):
+            self.assertIsNotNone(build.check({'name': 'X', **bad}), bad)
+
+    def test_one_name_can_have_fixes_for_different_ranks(self):
+        low, high = {'name': 'X', 'save': 'will', 'maxrank': 4}, {'name': 'X', 'save': 'reflex', 'minrank': 5}
+        self.assertEqual(len(build.combine([[low, high]])), 2)
+        with self.assertRaises(SystemExit):
+            build.combine([[low, {**high, 'minrank': 4}]])
 
     def test_contradicting_fixes_stop_the_build(self):
         with self.assertRaises(SystemExit):

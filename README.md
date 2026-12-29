@@ -30,11 +30,11 @@ python3 -m venv .venv
 .venv/bin/pf2e-mcp-index      # downloads the Foundry data once, about 400 MB
 ```
 
-On Windows, use `.venv\Scripts\` instead of `.venv/bin/`.
+On Windows, use `py -m venv .venv` and `.venv\Scripts\` instead of `.venv/bin/`, in `.mcp.json` too.
 
 ## Use
 
-1. Export the characters in Fantasy Grounds and put the `.xml` files into `exports/`.
+1. Create the folder `exports/` here. In Fantasy Grounds, export the characters (`/exportchar`, one or all in one file) and put the `.xml` files into it.
 2. Check them:
    ```sh
    .venv/bin/python check.py exports/              # everyone
@@ -59,11 +59,13 @@ On Windows, use `.venv\Scripts\` instead of `.venv/bin/`.
 - **Player:** type `/fix`. The window lists what is wrong on your own sheet, with old and new values. Tick, **Apply**. **Undo** takes
   it back. Values you changed yourself are left alone.
 - Everyone sees only their own character's errors, and nothing changes without **Apply**.
-- **Keep the extension** as long as someone may want to use Undo. A new version for more characters simply replaces the old file.
+- **Keep the extension** as long as someone may want to use Undo. A new version for more characters simply replaces the old file;
+  fixes applied with the old one can still be undone.
 
 ## Limits
 
 - Foundry is community data, and it can be wrong too. Look at the automatic fixes once.
+- Spells that roll differently per number of actions or per result are only reported, never fixed automatically.
 - Not compared automatically: persistent and splash damage, durations and targets of effects, and whether a character was built
   correctly.
 - Characters are matched by what is on the sheet, not by name: two characters with the same wrong spell get the same fix.
