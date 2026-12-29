@@ -11,6 +11,8 @@ are on the sheet. The library modules are never changed.
   saves, conditions. What it is sure of becomes a fix; the rest goes into a report.
 - **An AI assistant such as Claude Code** can work through that report with you: spell effects, items, feats, numbers entered by
   hand. It uses the [pf2e-mcp](https://github.com/mbastian71/pf2e-mcp) rules server, which setup installs. `AGENTS.md` tells it how.
+- To check the **whole character** (calculations, feats, requirements), ask Claude Code to *"audit Alice"*. That needs pf2e-mcp 0.6.0 or newer
+  and gives you a list, not a fix.
 - `fixes/known.json` holds errors found so far. They are always included and only show up on sheets that have them.
 
 **Early version:** used for one character so far. The checker has run on a party of five, but not every kind of fix has been tried
