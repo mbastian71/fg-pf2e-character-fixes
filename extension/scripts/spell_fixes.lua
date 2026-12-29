@@ -859,6 +859,27 @@ function getRows(nodeChar)
 	return aRows;
 end
 
+-- What the known fixes say about a sheet's entries: { [path] = { state, char } }. char: a permanent effect.
+function knownNodes(nodeChar)
+	local t = {};
+	for _, row in ipairs(getRows(nodeChar)) do
+		for _, e in ipairs(row.entries) do
+			if e.node then
+				t[DB.getPath(e.node)] = { state = e.state };
+			end
+		end
+	end
+	for _, rFix in ipairs(FixesData.FIXES) do
+		if rFix.kind == "char" then
+			local sState, nodeSource = charState(rFix, nodeChar);
+			if sState and nodeSource then
+				t[DB.getPath(nodeSource)] = { state = sState, char = true };
+			end
+		end
+	end
+	return t;
+end
+
 STATE_TEXT = { wrong = "To fix", fixed = "Fixed", right = "Already right", custom = "Customised", empty = "No actions" };
 local STATE_DETAIL = {
 	wrong = "wrong values, can be fixed",
@@ -947,7 +968,7 @@ function rowDetail(row)
 	return table.concat(a, "\n");
 end
 
-local function checkChar(nodeChar)
+function checkChar(nodeChar)
 	if not nodeChar then
 		return "The character is no longer there.";
 	end
@@ -960,12 +981,39 @@ local function checkChar(nodeChar)
 	return nil;
 end
 
--- tNames: set of spell names (row.name). Both return a message; undo returns also whether it
--- wants a confirmation (entries changed after the fix), unless bForce.
+-- Corrects one entry; if it was updated from the module before, that update stays known as unchanged.
+local function correctEntry(rFix, node)
+	local bSign = DB.getValue(node, "sr_sig", "") ~= "" and not SheetRefresh.isEditedSince(node);
+	local bDone = applyToEntry(rFix, node);
+	if bDone and bSign then
+		SheetRefresh.sign(node);
+	end
+	return bDone;
+end
+
+-- After an update from the module: corrects the known errors in these entries (set of paths). Returns how many.
+function correctNodes(nodeChar, tPaths)
+	local n = 0;
+	for _, row in ipairs(getRows(nodeChar)) do
+		for _, e in ipairs(row.entries) do
+			if e.node and tPaths[DB.getPath(e.node)] and not e.fix.optional and correctEntry(e.fix, e.node) then
+				n = n + (e.hidden and 0 or 1);
+			end
+		end
+	end
+	return n;
+end
+
+function editedText(aNames)
+	return "You changed " .. table.concat(aNames, ", ") .. " after the fix. Undo would lose that. Press Undo again to do it anyway.";
+end
+
+-- tNames: set of spell names (row.name). Both return a message and the number of lines; undo returns in
+-- between whether it wants a confirmation (entries changed after the fix), unless bForce.
 function applyFixes(nodeChar, tNames)
 	local sErr = checkChar(nodeChar);
 	if sErr then
-		return sErr;
+		return sErr, 0;
 	end
 	local nSpells, nCopies = 0, 0;
 	for _, row in ipairs(getRows(nodeChar)) do
@@ -974,7 +1022,7 @@ function applyFixes(nodeChar, tNames)
 			for _, e in ipairs(row.entries) do
 				local bDone;
 				if e.node then
-					bDone = applyToEntry(e.fix, e.node);
+					bDone = correctEntry(e.fix, e.node);
 				else
 					bDone = applyChar(e.fix, nodeChar);
 				end
@@ -985,15 +1033,15 @@ function applyFixes(nodeChar, tNames)
 		end
 	end
 	if nSpells == 0 then
-		return "Nothing to apply: tick a line marked \"To fix\".";
+		return "Nothing to apply: tick a line marked \"To fix\".", 0;
 	end
-	return "Fixed " .. plural(nSpells, "thing") .. " (" .. nCopies .. (nCopies == 1 and " place" or " places") .. " on the sheet). Undo takes it back.";
+	return "Fixed " .. plural(nSpells, "thing") .. " (" .. nCopies .. (nCopies == 1 and " place" or " places") .. " on the sheet). Undo takes it back.", nSpells;
 end
 
 function undoFixes(nodeChar, tNames, bForce)
 	local sErr = checkChar(nodeChar);
 	if sErr then
-		return sErr, false;
+		return sErr, false, 0;
 	end
 	local aNodes, aChar, aEdited, nSpells = {}, {}, {}, 0;
 	for _, row in ipairs(getRows(nodeChar)) do
@@ -1014,13 +1062,17 @@ function undoFixes(nodeChar, tNames, bForce)
 		end
 	end
 	if nSpells == 0 then
-		return "Nothing to undo: tick a line marked \"Fixed\".", false;
+		return "Nothing to undo: tick a line marked \"Fixed\".", false, 0;
 	end
 	if #aEdited > 0 and not bForce then
-		return "You changed " .. table.concat(aEdited, ", ") .. " after the fix. Undo would lose that. Press Undo again to do it anyway.", true;
+		return editedText(aEdited), true, 0;
 	end
 	for _, node in ipairs(aNodes) do
-		undoEntry(node);
+		if DB.getChild(node, "sr_undo") then
+			SheetRefresh.undoEntry(nodeChar, node); -- updated from the module before: back to the very first state
+		else
+			undoEntry(node);
+		end
 	end
 	local sRemarks = "";
 	for _, rFix in ipairs(aChar) do
@@ -1029,7 +1081,7 @@ function undoFixes(nodeChar, tNames, bForce)
 			sRemarks = sRemarks .. " " .. sRemark;
 		end
 	end
-	return "Undone: " .. plural(nSpells, "thing") .. " back to the original values." .. sRemarks, false;
+	return "Undone: " .. plural(nSpells, "thing") .. " back to the original values." .. sRemarks, false, nSpells;
 end
 
 --
@@ -1044,7 +1096,7 @@ function openWindow(nodeChar)
 	return w;
 end
 
-local function getCharacter()
+local function getCharacter(sName)
 	if not Session.IsHost then
 		local sId = User.getCurrentIdentity();
 		local nodeChar = (sId or "") ~= "" and DB.findNode("charsheet." .. sId) or nil;
@@ -1052,6 +1104,22 @@ local function getCharacter()
 			return nodeChar;
 		end
 		return nil, "select your character (chat identity) first.";
+	end
+	if sName ~= "" then
+		local aFound = {};
+		for _, nodeChar in pairs(DB.getChildList("charsheet")) do
+			local s = string.lower(DB.getValue(nodeChar, "name", ""));
+			if s == sName then
+				return nodeChar;
+			end
+			if string.find(s, sName, 1, true) then
+				table.insert(aFound, nodeChar);
+			end
+		end
+		if #aFound == 1 then
+			return aFound[1];
+		end
+		return nil, (#aFound == 0 and "no" or "more than one") .. " character matches \"" .. sName .. "\". /" .. SLASH .. " help lists the commands.";
 	end
 	local nodeCT = CombatManager.getActiveCT();
 	if nodeCT then
@@ -1071,24 +1139,33 @@ local function getCharacter()
 	if #aFound == 1 then
 		return aFound[1];
 	end
-	return nil, "GM: make the PC the active combatant (several or no PCs have known errors).";
+	return nil, "GM: which character? Type /" .. SLASH .. " and the name, or make the PC the active combatant.";
 end
 
 local HELP = {
-	"Character Fixes: corrects spells, items, feats and effects on your sheet that are known to be wrong in the modules. Off by default. Commands:",
+	"Character Fixes: corrects spells, items, feats and effects on your sheet that are known to be wrong in the modules, and updates copies that are older than the loaded modules. Off by default. Commands:",
 	"/" .. SLASH .. "  open the window: tick lines, then Apply or Undo; switches Character Fixes on for your character. Entries you changed yourself are left alone",
 	"/" .. SLASH .. " on | off  switch it on or off for your character (other characters are never changed); off keeps the fixes you applied",
+	"/" .. SLASH .. " and a name  GM: for this character, also /" .. SLASH .. " on Alice",
 };
 
 function onSlashCommand(_, sParams)
 	local sCmd = string.lower(trim(sParams));
+	-- "/fix alice", "/fix on alice"
+	local sName = "";
+	local sFirst, sRest = string.match(sCmd, "^(%S+)%s*(.*)$");
+	if sFirst == "on" or sFirst == "off" then
+		sCmd, sName = sFirst, sRest;
+	elseif sCmd ~= "help" and sCmd ~= "?" and Session.IsHost then
+		sCmd, sName = "", sCmd;
+	end
 	if sCmd ~= "" and sCmd ~= "on" and sCmd ~= "off" then
 		for _, s in ipairs(HELP) do
 			say(s);
 		end
 		return;
 	end
-	local nodeChar, sErr = getCharacter();
+	local nodeChar, sErr = getCharacter(sName);
 	if not nodeChar then
 		say(sErr);
 		return;

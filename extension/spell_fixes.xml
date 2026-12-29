@@ -3,18 +3,22 @@
      Nothing is merged into the ruleset's sheets. -->
 <root>
 	<string name="sf_title">Character Fixes</string>
-	<string name="sf_hint">Spells, items and feats on your sheet with a known error. Tick, then Apply or Undo. Click a name for details.</string>
-	<string name="sf_none">Nothing with a known error is on this sheet.</string>
+	<string name="sf_hint">Known errors, and entries that differ from the loaded modules. Tick, then Apply or Undo. Click a name for details.</string>
+	<string name="sf_none">No known errors, and nothing outdated.</string>
 	<string name="sf_col_name">Entry</string>
 	<string name="sf_col_copies">Copies</string>
 	<string name="sf_col_state">State</string>
 	<string name="sf_col_change">Change</string>
 	<string name="sf_button_apply">Apply</string>
-	<string name="sf_button_apply_tooltip">Corrects the ticked lines marked "To fix" on this character sheet</string>
+	<string name="sf_button_apply_tooltip">Corrects the ticked lines marked "To fix" and updates the ones marked "Outdated" or "Differs" from the module</string>
 	<string name="sf_button_undo">Undo</string>
-	<string name="sf_button_undo_tooltip">Puts back the original values of the ticked lines marked "Fixed"</string>
+	<string name="sf_button_undo_tooltip">Puts back the original values of the ticked lines marked "Fixed" or "Updated"</string>
 	<string name="sf_button_all">Tick all / none</string>
-	<string name="sf_button_all_tooltip">Ticks everything that can be fixed or undone; again: none</string>
+	<string name="sf_button_all_tooltip">Ticks what can be fixed or undone, except lines to compare first (Differs, new permanent effects); again: none</string>
+	<string name="sf_button_more">Show all / less</string>
+	<string name="sf_button_more_tooltip">Also entries that differ from the module but need no action: your own values, different rules text only, ordinary gear from older books</string>
+	<string name="sf_button_unchecked">Not checked</string>
+	<string name="sf_button_unchecked_tooltip">Which entries couldn't be compared with a module, and why</string>
 
 	<!-- One spell (no database node; filled by setData). -->
 	<windowclass name="spell_fixes_row">
@@ -24,32 +28,18 @@
 			function setData(row)
 				_row = row;
 				name.setValue(row.name);
-				copies.setValue(tostring(row.shown));
-				state.setValue(SpellFixes.STATE_TEXT[row.state]);
-				local aText = {};
-				for _, rFix in ipairs(row.fixes) do
-					for _, s in ipairs(SpellFixes.changeTexts(rFix)) do
-						table.insert(aText, s);
-					end
-				end
-				change.setValue((aText[1] or "") .. (#aText > 1 and ("  (+" .. (#aText - 1) .. " more)") or ""));
-				local sColor = nil;
-				if row.state == "wrong" then
-					sColor = "FFA00000";
-				elseif row.state == "fixed" then
-					sColor = "FF206020";
-				else
-					sColor = "FF707070";
-				end
-				state.setColor(sColor);
+				copies.setValue(tostring(row.copies));
+				state.setValue(row.state);
+				state.setColor(row.color or "FF707070");
+				change.setValue(row.change);
 				tick.setVisible(canTick());
-				setTicked(row.wrong &gt; 0 and not row.optional);
+				setTicked(row.ticked);
 			end
 			function getData()
 				return _row;
 			end
 			function canTick()
-				return _row ~= nil and (_row.wrong &gt; 0 or _row.fixed &gt; 0);
+				return _row ~= nil and _row.cantick;
 			end
 			function isTicked()
 				return canTick() and tick.getValue() == 1;
@@ -164,20 +154,21 @@
 			<size width="820" height="620" />
 		</placement>
 		<sizelimits>
-			<minimum width="640" height="480" />
+			<minimum width="710" height="480" />
 			<dynamic />
 		</sizelimits>
 		<nodelete />
 		<script>
 			local _sChar = "";
+			local _bAll = false;
 			local _bArmed = false;  -- Undo pressed once on spells changed after the fix
 			function onInit()
 				title.setValue(Interface.getString("sf_title"));
 			end
 			function setCharacter(sPath)
 				_sChar = sPath or "";
-				status.setValue("");
 				refresh();
+				status.setValue(CharacterFixes.summary());
 			end
 			function getChar()
 				return (_sChar ~= "") and DB.findNode(_sChar) or nil;
@@ -185,13 +176,14 @@
 			function disarm()
 				_bArmed = false;
 			end
-			function refresh()
+			-- bReuse: the modules have just been searched
+			function refresh(bReuse)
 				_bArmed = false;
 				local nodeChar = getChar();
 				title.setValue(Interface.getString("sf_title") .. (nodeChar and (": " .. DB.getValue(nodeChar, "name", "")) or ""));
 				list.closeAll();
 				detail.setValue("");
-				local aRows = SpellFixes.getRows(nodeChar);
+				local aRows = CharacterFixes.getRows(nodeChar, _bAll, bReuse);
 				for _, row in ipairs(aRows) do
 					local w = list.createWindow();
 					if w then
@@ -205,41 +197,49 @@
 				end
 			end
 			function showDetail(row)
-				detail.setValue(SpellFixes.rowDetail(row));
+				detail.setValue(row.detail());
 			end
 			function getTicked()
 				local t = {};
 				for _, w in ipairs(list.getWindows()) do
 					if w.isTicked() then
-						t[w.getData().name] = true;
+						t[w.getData().key] = true;
 					end
 				end
 				return t;
 			end
 			function doApply()
-				local s = SpellFixes.applyFixes(getChar(), getTicked());
-				refresh();
+				local s = CharacterFixes.apply(getChar(), getTicked());
+				refresh(true);
 				status.setValue(s);
 			end
 			function doUndo()
-				local s, bAsk = SpellFixes.undoFixes(getChar(), getTicked(), _bArmed);
+				local s, bAsk = CharacterFixes.undo(getChar(), getTicked(), _bArmed);
 				if bAsk then
 					_bArmed = true;
 				else
-					refresh();
+					refresh(true);
 				end
 				status.setValue(s);
 			end
 			function doAll()
 				local bAll = true;
 				for _, w in ipairs(list.getWindows()) do
-					if w.canTick() and not w.isTicked() then
+					if w.canTick() and w.getData().intickall and not w.isTicked() then
 						bAll = false;
 					end
 				end
 				for _, w in ipairs(list.getWindows()) do
-					w.setTicked(not bAll);
+					w.setTicked(not bAll and w.getData().intickall);
 				end
+			end
+			function doMore()
+				_bAll = not _bAll;
+				refresh(true);
+				status.setValue(CharacterFixes.summary());
+			end
+			function doUnchecked()
+				detail.setValue(CharacterFixes.uncheckedText());
 			end
 		</script>
 		<sheetdata>
@@ -378,6 +378,32 @@
 				<script>
 					function onButtonPress()
 						window.doAll();
+					end
+				</script>
+			</button_text>
+			<button_text name="button_more">
+				<anchored width="130">
+					<bottom offset="-40" />
+					<left offset="416" />
+				</anchored>
+				<state textres="sf_button_more" />
+				<tooltip textres="sf_button_more_tooltip" />
+				<script>
+					function onButtonPress()
+						window.doMore();
+					end
+				</script>
+			</button_text>
+			<button_text name="button_unchecked">
+				<anchored width="110">
+					<bottom offset="-40" />
+					<left offset="554" />
+				</anchored>
+				<state textres="sf_button_unchecked" />
+				<tooltip textres="sf_button_unchecked_tooltip" />
+				<script>
+					function onButtonPress()
+						window.doUnchecked();
 					end
 				</script>
 			</button_text>

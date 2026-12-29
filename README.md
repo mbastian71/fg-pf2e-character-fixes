@@ -3,7 +3,10 @@
 Finds wrong automation on Pathfinder Second Edition characters (`PFRPG2`, Fantasy Grounds Unity) and builds an extension that
 corrects it on the character sheet. Works for one character or a whole party.
 
-It is a one-shot tool: check the sheets, build the extension, each player applies the fixes once. After that the corrected values
+It also **updates outdated entries**: a feat, item or spell on a sheet is a copy, and a later module update doesn't reach it. `/fix`
+compares the sheet with the modules you have loaded and brings the lines you tick up to date, without removing and adding them again.
+
+For known errors it is a one-shot tool: check the sheets, build the extension, each player applies the fixes once. After that the corrected values
 are on the sheet. The library modules are never changed.
 
 **How it finds errors**
@@ -15,7 +18,7 @@ are on the sheet. The library modules are never changed.
   and gives you a list, not a fix.
 - `fixes/known.json` holds errors found so far. They are always included and only show up on sheets that have them.
 
-**Early version:** used for one character so far. The checker has run on a party of five, but not every kind of fix has been tried
+**Early version:** updating outdated entries has only been tested outside Fantasy Grounds so far. The fixes were used for one character. The checker has run on a party of five, but not every kind of fix has been tried
 in a live game yet. Try it on a copy of the character first.
 
 ## Setup (once)
@@ -58,11 +61,31 @@ On Windows, use `py -m venv .venv` and `.venv\Scripts\` instead of `.venv/bin/`,
   Folder*), restart, and tick it when loading the campaign. Players get it automatically.
 - **Player:** type `/fix`. The window lists what is wrong on your own sheet, with old and new values. Tick, **Apply**. **Undo** takes
   it back. Values you changed yourself are left alone.
+- **GM:** `/fix Alice` opens the window for one character, `/fix` for the active one in the combat tracker.
 - Everyone sees only their own character's errors, and nothing changes without **Apply**.
 - **Keep the extension** as long as someone may want to use Undo. A new version for more characters simply replaces the old file;
   fixes applied with the old one can still be undone.
 
+### Outdated entries
+
+Open the modules of the books your group uses first (*Library › Modules*); only loaded modules can be compared.
+
+| State | Means | Ticked |
+|---|---|---|
+| **To fix** | A known error | yes |
+| **Outdated** | The module has actions or automation that the copy lacks | only if it lacks nothing but actions |
+| **Differs** | Both have some, but not the same: a module update, or somebody's own correction. Compare first | no |
+| **Other book** | Another loaded book has an entry of this name, the one it names isn't loaded. Only reported | |
+
+- An update changes actions, rules text and permanent effects. Name, notes, count, prepared spells, and an item's level, Bulk, traits, damage and AC stay.
+- **If the module's version has a known error, it is corrected in the same step.** One Undo takes back both.
+- If you entered a bonus by hand and the update brings it as an effect, remove yours, or it counts twice. The window says so.
+- Other automation (Diehard's dying value, granted feats, choices) can't be taken back reliably, so it is only reported: remove the entry and add it again.
+- *Show all* also lists your own values and differing rules text; *Not checked* what couldn't be compared, and why.
+
 ## Limits
+
+- Fantasy Grounds doesn't record who changed an entry. Entries are found by name, so renamed ones are not compared.
 
 - Foundry is community data, and it can be wrong too. Look at the automatic fixes once.
 - Spells that roll differently per number of actions or per result are only reported, never fixed automatically.
@@ -72,7 +95,7 @@ On Windows, use `py -m venv .venv` and `.venv\Scripts\` instead of `.venv/bin/`,
 
 ## Tests
 
-`tests/run.sh` (needs Lua). It uses made-up characters and a small made-up index.
+`tests/run.sh` (needs Lua). `tests/fg_sim.lua` stands in for Fantasy Grounds, with the real window scripts. It uses made-up characters and a small made-up index.
 
 ## License
 

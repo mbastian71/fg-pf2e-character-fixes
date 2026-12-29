@@ -9,4 +9,10 @@ py=.venv/bin/python; [ -x "$py" ] || py=python3
 lua tests/runtime_test.lua "$tmp/ext/scripts/" > "$tmp/lua.log" || { cat "$tmp/lua.log"; exit 1; }
 if grep '^FAIL' "$tmp/lua.log" || ! grep -q '^ALL OK' "$tmp/lua.log"; then tail -5 "$tmp/lua.log"; exit 1; fi
 echo "extension: $(grep -c '^ok' "$tmp/lua.log") checks passed"
+"$py" tests/windows.py "$tmp/windows.lua" "$tmp/ext/spell_fixes.xml"
+for t in "comparison|tests/sheet_refresh.lua" "window|tests/window_test.lua $tmp/ext $tmp/windows.lua"; do
+  # shellcheck disable=SC2086
+  lua ${t#*|} > "$tmp/lua.log" 2>&1 || { grep -v '^ok' "$tmp/lua.log"; exit 1; }
+  echo "${t%%|*}: $(grep -c '^ok' "$tmp/lua.log") checks passed"
+done
 "$py" tests/test_tools.py

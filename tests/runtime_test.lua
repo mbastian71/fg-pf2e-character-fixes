@@ -336,5 +336,6 @@ nodeC.parent.kids.c = nil;
 -- GM
 Session.IsHost = true; sOpened = nil; fSlash("fix", "");
 check(sOpened == A, "GM without combat: the one PC with known errors");
-fSlash("fix", "help"); check(string.find(aSys[#aSys], "on | off") ~= nil, "help");
+fSlash("fix", "help"); check(string.find(aSys[#aSys - 1], "on | off") ~= nil, "help");
+sOpened = nil; fSlash("fix", "nobody"); check(not sOpened and string.find(aSys[#aSys], "no character matches", 1, true), "GM: unknown name");
 print(nFail == 0 and "ALL OK" or (nFail .. " FAILED"));

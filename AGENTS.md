@@ -40,5 +40,6 @@ For a party: one character after the other, then one build with all of them.
 ## Code
 
 - The extension must run in Lua 5.1 and 5.3 without `setmetatable`, `rawset` or `require`; tabs for indentation.
-- `sf_*` fields on the sheet hold what Undo needs. Don't rename them.
+- `sf_*` (known errors) and `sr_*` (updates from the module) fields on the sheet hold what Undo needs. Don't rename them.
+- `sheet_refresh.lua` compares with the loaded modules at run time. Never put module content into the repository; `tests/fgdb.py` output contains it.
 - After changes, run `tests/run.sh`.
