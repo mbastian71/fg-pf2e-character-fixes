@@ -1,0 +1,393 @@
+<?xml version="1.0" encoding="iso-8859-1"?>
+<!-- Character Fixes window. Logic in scripts/spell_fixes.lua.
+     Nothing is merged into the ruleset's sheets. -->
+<root>
+	<string name="sf_title">Character Fixes</string>
+	<string name="sf_hint">Spells, items and feats on your sheet with a known error. Tick, then Apply or Undo. Click a name for details.</string>
+	<string name="sf_none">Nothing with a known error is on this sheet.</string>
+	<string name="sf_col_name">Entry</string>
+	<string name="sf_col_copies">Copies</string>
+	<string name="sf_col_state">State</string>
+	<string name="sf_col_change">Change</string>
+	<string name="sf_button_apply">Apply</string>
+	<string name="sf_button_apply_tooltip">Corrects the ticked lines marked "To fix" on this character sheet</string>
+	<string name="sf_button_undo">Undo</string>
+	<string name="sf_button_undo_tooltip">Puts back the original values of the ticked lines marked "Fixed"</string>
+	<string name="sf_button_all">Tick all / none</string>
+	<string name="sf_button_all_tooltip">Ticks everything that can be fixed or undone; again: none</string>
+
+	<!-- One spell (no database node; filled by setData). -->
+	<windowclass name="spell_fixes_row">
+		<margins control="0,0,0,2" />
+		<script>
+			local _row = nil;
+			function setData(row)
+				_row = row;
+				name.setValue(row.name);
+				copies.setValue(tostring(row.shown));
+				state.setValue(SpellFixes.STATE_TEXT[row.state]);
+				local aText = SpellFixes.changeTexts(row.fix);
+				change.setValue((aText[1] or "") .. (#aText > 1 and ("  (+" .. (#aText - 1) .. " more)") or ""));
+				local sColor = nil;
+				if row.state == "wrong" then
+					sColor = "FFA00000";
+				elseif row.state == "fixed" then
+					sColor = "FF206020";
+				else
+					sColor = "FF707070";
+				end
+				state.setColor(sColor);
+				tick.setVisible(canTick());
+				setTicked(row.wrong &gt; 0 and not row.fix.optional);
+			end
+			function getData()
+				return _row;
+			end
+			function canTick()
+				return _row ~= nil and (_row.wrong &gt; 0 or _row.fixed &gt; 0);
+			end
+			function isTicked()
+				return canTick() and tick.getValue() == 1;
+			end
+			function setTicked(b)
+				tick.setValue((b and canTick()) and 1 or 0);
+			end
+			function select()
+				if _row then
+					windowlist.window.showDetail(_row);
+				end
+			end
+		</script>
+		<sheetdata>
+			<buttonc_checkbox name="tick">
+				<anchored width="20" height="20">
+					<top />
+					<left offset="2" />
+				</anchored>
+				<script>
+					function onValueChanged()
+						if window.windowlist then
+							window.windowlist.window.disarm();
+						end
+					end
+				</script>
+			</buttonc_checkbox>
+			<stringcontrol name="name">
+				<anchored width="170" height="20">
+					<top />
+					<left offset="28" />
+				</anchored>
+				<font>sheettext</font>
+				<readonly />
+				<nodrag />
+				<cursor hover="hand" />
+				<script>
+					function onClickDown()
+						return true;
+					end
+					function onClickRelease()
+						window.select();
+						return true;
+					end
+				</script>
+			</stringcontrol>
+			<stringcontrol name="copies">
+				<anchored width="40" height="20">
+					<top />
+					<left offset="204" />
+				</anchored>
+				<font>sheetlabel</font>
+				<readonly />
+				<nodrag />
+				<cursor hover="hand" />
+				<script>
+					function onClickDown()
+						return true;
+					end
+					function onClickRelease()
+						window.select();
+						return true;
+					end
+				</script>
+			</stringcontrol>
+			<stringcontrol name="state">
+				<anchored width="100" height="20">
+					<top />
+					<left offset="250" />
+				</anchored>
+				<font>sheetlabel</font>
+				<readonly />
+				<nodrag />
+				<cursor hover="hand" />
+				<script>
+					function onClickDown()
+						return true;
+					end
+					function onClickRelease()
+						window.select();
+						return true;
+					end
+				</script>
+			</stringcontrol>
+			<stringcontrol name="change">
+				<anchored height="20">
+					<top />
+					<left offset="356" />
+					<right offset="-2" />
+				</anchored>
+				<font>sheetlabel</font>
+				<readonly />
+				<nodrag />
+				<cursor hover="hand" />
+				<script>
+					function onClickDown()
+						return true;
+					end
+					function onClickRelease()
+						window.select();
+						return true;
+					end
+				</script>
+			</stringcontrol>
+		</sheetdata>
+	</windowclass>
+
+	<!-- The window: not bound to the database; setCharacter(path) fills it. -->
+	<windowclass name="spell_fixes">
+		<frame>utilitybox</frame>
+		<placement>
+			<size width="820" height="620" />
+		</placement>
+		<sizelimits>
+			<minimum width="640" height="480" />
+			<dynamic />
+		</sizelimits>
+		<nodelete />
+		<script>
+			local _sChar = "";
+			local _bArmed = false;  -- Undo pressed once on spells changed after the fix
+			function onInit()
+				title.setValue(Interface.getString("sf_title"));
+			end
+			function setCharacter(sPath)
+				_sChar = sPath or "";
+				status.setValue("");
+				refresh();
+			end
+			function getChar()
+				return (_sChar ~= "") and DB.findNode(_sChar) or nil;
+			end
+			function disarm()
+				_bArmed = false;
+			end
+			function refresh()
+				_bArmed = false;
+				local nodeChar = getChar();
+				title.setValue(Interface.getString("sf_title") .. (nodeChar and (": " .. DB.getValue(nodeChar, "name", "")) or ""));
+				list.closeAll();
+				detail.setValue("");
+				local aRows = SpellFixes.getRows(nodeChar);
+				for _, row in ipairs(aRows) do
+					local w = list.createWindow();
+					if w then
+						w.setData(row);
+					end
+				end
+				if aRows[1] then
+					showDetail(aRows[1]);
+				else
+					detail.setValue(Interface.getString("sf_none"));
+				end
+			end
+			function showDetail(row)
+				detail.setValue(SpellFixes.rowDetail(row));
+			end
+			function getTicked()
+				local t = {};
+				for _, w in ipairs(list.getWindows()) do
+					if w.isTicked() then
+						t[w.getData().name] = true;
+					end
+				end
+				return t;
+			end
+			function doApply()
+				local s = SpellFixes.applyFixes(getChar(), getTicked());
+				refresh();
+				status.setValue(s);
+			end
+			function doUndo()
+				local s, bAsk = SpellFixes.undoFixes(getChar(), getTicked(), _bArmed);
+				if bAsk then
+					_bArmed = true;
+				else
+					refresh();
+				end
+				status.setValue(s);
+			end
+			function doAll()
+				local bAll = true;
+				for _, w in ipairs(list.getWindows()) do
+					if w.canTick() and not w.isTicked() then
+						bAll = false;
+					end
+				end
+				for _, w in ipairs(list.getWindows()) do
+					w.setTicked(not bAll);
+				end
+			end
+		</script>
+		<sheetdata>
+			<windowtitlebar_utilitybox name="title" />
+			<windowmenubar_utilitybox name="menubar" />
+
+			<!-- Text sits on light group boxes (the utilitybox background is dark). -->
+			<genericcontrol name="box_list">
+				<anchored>
+					<top offset="64" />
+					<left offset="30" />
+					<right offset="-30" />
+					<bottom offset="-270" />
+				</anchored>
+				<frame name="groupbox" offset="12,12,12,12" />
+				<disabled />
+			</genericcontrol>
+			<stringcontrol name="hint">
+				<anchored height="20">
+					<top offset="74" />
+					<left offset="42" />
+					<right offset="-42" />
+				</anchored>
+				<font>sheettext</font>
+				<static textres="sf_hint" />
+				<readonly />
+				<nodrag />
+			</stringcontrol>
+			<label name="col_name">
+				<anchored width="150" height="18">
+					<top offset="106" />
+					<left offset="62" />
+				</anchored>
+				<static textres="sf_col_name" />
+			</label>
+			<label name="col_copies">
+				<anchored width="50" height="18">
+					<top offset="106" />
+					<left offset="230" />
+				</anchored>
+				<static textres="sf_col_copies" />
+			</label>
+			<label name="col_state">
+				<anchored width="90" height="18">
+					<top offset="106" />
+					<left offset="284" />
+				</anchored>
+				<static textres="sf_col_state" />
+			</label>
+			<label name="col_change">
+				<anchored height="18">
+					<top offset="106" />
+					<left offset="390" />
+					<right offset="-62" />
+				</anchored>
+				<static textres="sf_col_change" />
+			</label>
+			<windowlist name="list">
+				<anchored>
+					<top offset="128" />
+					<left offset="34" />
+					<right offset="-52" />
+					<bottom offset="-275" />
+				</anchored>
+				<class>spell_fixes_row</class>
+			</windowlist>
+			<scrollbar_list />
+
+			<genericcontrol name="box_detail">
+				<anchored height="140">
+					<bottom offset="-112" />
+					<left offset="30" />
+					<right offset="-30" />
+				</anchored>
+				<frame name="groupbox" offset="12,12,12,12" />
+				<disabled />
+			</genericcontrol>
+			<stringcontrol name="detail">
+				<anchored height="132">
+					<bottom offset="-116" />
+					<left offset="42" />
+					<right offset="-56" />
+				</anchored>
+				<font>sheettext</font>
+				<multilinespacing>16</multilinespacing>
+				<readonly />
+				<nodrag />
+			</stringcontrol>
+			<scrollbar name="scroll_detail">
+				<anchored to="detail" />
+				<target>detail</target>
+			</scrollbar>
+
+			<genericcontrol name="box_buttons">
+				<anchored height="56">
+					<bottom offset="-34" />
+					<left offset="30" />
+					<right offset="-30" />
+				</anchored>
+				<frame name="groupbox" offset="12,12,12,12" />
+				<disabled />
+			</genericcontrol>
+			<button_text name="button_apply">
+				<anchored width="110">
+					<bottom offset="-40" />
+					<left offset="42" />
+				</anchored>
+				<state textres="sf_button_apply" />
+				<tooltip textres="sf_button_apply_tooltip" />
+				<script>
+					function onButtonPress()
+						window.doApply();
+					end
+				</script>
+			</button_text>
+			<button_text name="button_undo">
+				<anchored width="110">
+					<bottom offset="-40" />
+					<left offset="160" />
+				</anchored>
+				<state textres="sf_button_undo" />
+				<tooltip textres="sf_button_undo_tooltip" />
+				<script>
+					function onButtonPress()
+						window.doUndo();
+					end
+				</script>
+			</button_text>
+			<button_text name="button_all">
+				<anchored width="130">
+					<bottom offset="-40" />
+					<left offset="278" />
+				</anchored>
+				<state textres="sf_button_all" />
+				<tooltip textres="sf_button_all_tooltip" />
+				<script>
+					function onButtonPress()
+						window.doAll();
+					end
+				</script>
+			</button_text>
+			<stringcontrol name="status">
+				<anchored height="20">
+					<bottom offset="-66" />
+					<left offset="42" />
+					<right offset="-42" />
+				</anchored>
+				<font>sheetlabel</font>
+				<readonly />
+				<nodrag />
+			</stringcontrol>
+
+			<resize_utilitybox />
+		</sheetdata>
+	</windowclass>
+</root>

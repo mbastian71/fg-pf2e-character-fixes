@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="iso-8859-1"?>
+<!-- Per-player fixes for wrong spells, items, feats and effects on character sheets. -->
+<root version="3.0" release="21.0">
+	<properties>
+		<name>PF2e: Character Fixes</name>
+		<version>0.3.0</version>
+		<author>mbastian71</author>
+		<description>Finds spells, items, feats and effects on your character sheet that are known to be wrong, shows old and new values, and corrects the ones you tick. Entries you changed yourself are left alone; every fix can be undone. Off by default; each player decides for their own character. /fix opens the window; /fix off stops it.</description>
+		<ruleset>
+			<name>PFRPG2</name>
+		</ruleset>
+	</properties>
+
+	<announcement text="PF2e: Character Fixes v0.3.0 - off by default; /fix on (or /fix) switches it on for your character, /fix help" font="emotefont" />
+
+	<base>
+		<includefile source="spell_fixes.xml" />
+		<script name="FixesData" file="scripts/fixes_data.lua" />
+		<script name="SpellFixes" file="scripts/spell_fixes.lua" />
+	</base>
+</root>

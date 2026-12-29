@@ -1,0 +1,1 @@
+pf2e-mcp @ git+https://github.com/mbastian71/pf2e-mcp

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "pf2e-rules": {
+      "command": ".venv/bin/pf2e-mcp",
+      "env": { "PF2E_MCP_EXPORTS": "exports" }
+    }
+  }
+}

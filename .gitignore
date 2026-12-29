@@ -1,0 +1,7 @@
+# Personal data: exports, reports and fix lists of real characters
+exports/
+characters/
+
+dist/
+.venv/
+__pycache__/
